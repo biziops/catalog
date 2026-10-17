@@ -209,7 +209,7 @@ func (s *Server) registerService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := merge(actorPayload(ctx), map[string]any{"p_owner_tenant": ctx.ActiveTenantRef, "p_service_ref": v["serviceRef"], "p_name": v["name"], "p_description": v["description"], "p_endpoint_ref": v["endpointRef"], "p_pricing_mode": v["pricingMode"]})
-	status, data := s.rpc(r, true, "billing_service_register", p)
+	status, data := s.rpc(r, true, "billing_catalog_service_register", p)
 	relay(w, status, data)
 }
 func serviceRef(r *http.Request) string { return r.PathValue("serviceRef") }
