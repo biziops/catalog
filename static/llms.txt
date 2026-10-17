@@ -1,0 +1,7 @@
+# RE8CH Catalog
+
+Tenant-facing commercial control plane for products, prices, external resources,
+subscriptions, usage ratings and Credits settlement.
+
+API base: https://api.re8ch.com/catalog/v1
+Authentication: bearer session issued by RE8CH Identity.
