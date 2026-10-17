@@ -16,6 +16,7 @@ type Config struct {
 	IdentityURL, BillingROURL, BillingRWURL       string
 	BillingROToken, BillingRWToken                string
 	BifurcateURL, ConnecToolURL, AmongClustersURL string
+	CatalogOrigin                                 string
 }
 
 type Server struct {
@@ -43,6 +44,7 @@ func ConfigFromEnv() Config {
 		IdentityURL: os.Getenv("IDENTITY_API_URL"), BillingROURL: os.Getenv("BILLING_RO_URL"), BillingRWURL: os.Getenv("BILLING_RW_URL"),
 		BillingROToken: os.Getenv("BILLING_RO_TOKEN"), BillingRWToken: os.Getenv("BILLING_RW_TOKEN"),
 		BifurcateURL: os.Getenv("BIFURCATE_URL"), ConnecToolURL: os.Getenv("CONNECTOOL_URL"), AmongClustersURL: os.Getenv("AMONG_CLUSTERS_URL"),
+		CatalogOrigin: env("CATALOG_ORIGIN", "https://catalog.re8ch.com"),
 	}
 }
 
@@ -64,14 +66,35 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /catalog/v1/usage", s.readView("billing_catalog_usage"))
 	mux.HandleFunc("GET /catalog/v1/earnings", s.readView("billing_catalog_earnings"))
 	mux.Handle("/", s.static)
-	return security(mux)
+	return security(mux, s.cfg.CatalogOrigin)
 }
 
-func security(next http.Handler) http.Handler {
+func env(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func security(next http.Handler, allowedOrigin string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' https://api.re8ch.com; style-src 'self' 'unsafe-inline'")
+		if r.Header.Get("Origin") == allowedOrigin {
+			w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
+			w.Header().Set("Vary", "Origin")
+		}
+		if r.Method == http.MethodOptions {
+			if r.Header.Get("Origin") != allowedOrigin {
+				write(w, 403, map[string]string{"error": "origin denied"})
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.Method != "GET" && r.Method != "HEAD" && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			write(w, 415, map[string]string{"error": "application/json required"})
 			return

@@ -1,6 +1,6 @@
-const content=document.querySelector('#content'),status=document.querySelector('#status'),context=document.querySelector('#context');
+const content=document.querySelector('#content'),status=document.querySelector('#status'),context=document.querySelector('#context'),apiBase='https://api.re8ch.com/catalog/v1/';
 const token=()=>localStorage.getItem('re8ch_access_token')||'';
-async function api(path){const r=await fetch('/catalog/v1/'+path,{headers:{Authorization:'Bearer '+token()},cache:'no-store'});const j=await r.json();if(!r.ok)throw new Error(j.error||'请求失败');return j}
+async function api(path){const r=await fetch(apiBase+path,{headers:{Authorization:'Bearer '+token()},cache:'no-store'});const j=await r.json();if(!r.ok)throw new Error(j.error||'请求失败');return j}
 function card(title,body,state=''){const el=document.createElement('article');el.className='card';const h=document.createElement('h2'),p=document.createElement('p');h.textContent=title;p.textContent=body;p.className=state;el.append(h,p);return el}
 async function load(view='market'){content.replaceChildren();status.textContent='正在读取…';try{if(view==='market'){const data=await api('services');for(const s of data.items||[])content.append(card(s.name,`${s.description||''} · ${s.price?.currency||'未定价'}`,s.purchasable?'healthy':'blocked'))}else if(view==='resources'){const data=await api('resources');for(const p of data.providers)content.append(card(p,'组织拥有的外援资源入口','healthy'))}else{const map={consumption:'subscriptions',earnings:'earnings',products:'services'};const data=await api(map[view]||'usage');content.append(card(view,JSON.stringify(data))}status.textContent=''}catch(e){status.textContent=e.message}}
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>load(b.dataset.view));
