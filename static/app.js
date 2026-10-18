@@ -1,16 +1,203 @@
-const API='https://api.re8ch.com/catalog/v1',KEY='re8ch.catalog.access-token';
-const views={market:['服务市场','/services'],consumption:['我的消费','/subscriptions'],products:['我的产品','/services'],earnings:['供应商收入','/earnings'],resources:['外援资源','/resources'],api:['API 契约']};
-const preview=[{name:'Bifurcate Compute',kind:'外援算力',description:'按能力、地区与 meter 合同表达组织拥有的计算资源。',meter:'compute_second'},{name:'ConnecTool MCP',kind:'AI 工具',description:'通过 HTTPS、OAuth metadata 与工具清单验证远程 MCP 服务。',meter:'tool_call'},{name:'AmongClusters',kind:'集群与设备',description:'登记 Kubernetes 集群和 SSH 设备能力；平台不保存凭据、不执行 SSH。',meter:'resource_hour'}];
-const endpoints=[['GET','/context','当前用户、active organization 与成员角色'],['GET','/services','市场和组织签发的商品'],['POST','/services','创建组织商品'],['PATCH','/services/{serviceRef}','更新商品草稿'],['POST','/services/{serviceRef}/prices','发布不可变价格版本'],['POST','/services/{serviceRef}/dependencies','声明 requires、bundles 或 recommends'],['POST','/services/{serviceRef}/publish','健康校验后发布商品'],['GET · POST','/resources','读取或登记外援资源'],['POST','/quotes','冻结价格并预留 Credits'],['POST','/quotes/{quoteId}/confirm','确认报价并创建 entitlement'],['GET','/subscriptions','消费组织的订阅与权益'],['GET','/usage','逐项用量、计价与扣款'],['GET','/earnings','供应商收入、平台费与退款']];
-const $=s=>document.querySelector(s),token=()=>sessionStorage.getItem(KEY)||'',content=$('#content'),notice=$('#notice'),summary=$('#summary'),dialog=$('#session-dialog');
-const esc=v=>{const d=document.createElement('div');d.textContent=String(v??'');return d.innerHTML};
-async function request(path){if(!token())throw Error('AUTH_REQUIRED');const r=await fetch(API+path,{headers:{Authorization:`Bearer ${token()}`},cache:'no-store'}),d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||`Catalog API ${r.status}`);return d}
-function setContext(ctx){$('#context-state').textContent=ctx?ctx.activeTenantRef:'访客预览';$('#context-state').classList.toggle('connected',!!ctx);$('#session-button').textContent=ctx?'切换会话':'连接会话';notice.hidden=!!ctx}
-function renderSummary(v={}){summary.replaceChildren(...[['已购服务',v.subscriptions??'—'],['本周期用量',v.usage??'—'],['已发布商品',v.products??'—'],['供应商收入',v.earnings??'—']].map(([l,n])=>{const a=document.createElement('article');a.innerHTML=`<span>${l}</span><strong>${n}</strong>`;return a}))}
-function card(s,locked=false){const a=document.createElement('article');a.className='service-card';a.innerHTML=`<div class="card-top"><span class="kind">${esc(s.kind||s.serviceKind||'服务')}</span><span class="health ${s.purchasable?'ok':''}">${s.purchasable?'可购买':'预览'}</span></div><h2>${esc(s.name||s.serviceRef||'未命名服务')}</h2><p>${esc(s.description||'暂无说明')}</p><div class="meter"><span>METER</span><code>${esc(s.meter||s.meterCode||'—')}</code></div><footer><b>${esc(s.price?.display||s.price?.currency||'需登录查看价格')}</b><button class="arrow" ${locked||!s.purchasable?'disabled':''}>↗</button></footer>`;return a}
-function renderPreview(){content.className='content cards';content.replaceChildren(...preview.map(s=>card(s,true)));renderSummary()}
-function renderApi(){content.className='content api-list';content.replaceChildren(...endpoints.map(([m,p,d])=>{const a=document.createElement('article');a.innerHTML=`<span class="method">${m}</span><code>${API}${p}</code><p>${d}</p>`;return a}))}
-function generic(data,title){const rows=data.items||data.subscriptions||data.ratings||data.allocations||[];content.className='content records';if(!rows.length)return content.append($('#empty-template').content.cloneNode(true));for(const r of rows){const a=document.createElement('article');a.innerHTML=`<div><span class="kind">${esc(title)}</span><h2>${esc(r.name||r.serviceRef||r.id||'记录')}</h2></div><code>${esc(r.status||r.lifecycle||r.amount||'active')}</code>`;content.append(a)}}
-async function load(view='market'){const [title,path]=views[view];$('#view-title').textContent=title;document.querySelectorAll('.nav-item').forEach(i=>i.classList.toggle('active',i.dataset.view===view));if(view==='api')return renderApi();if(!token())return renderPreview();content.className='content';content.innerHTML='<div class="loader">正在读取组织数据<span></span></div>';try{const d=await request(path);if(view==='market'||view==='products'){const items=d.items||[];content.className='content cards';content.replaceChildren(...items.map(s=>card(s)));if(!items.length)content.append($('#empty-template').content.cloneNode(true))}else if(view==='resources'){const items=(d.providers||[]).map(name=>({name,description:'组织拥有的外援资源入口',meter:'provider-defined'}));content.className='content cards';content.replaceChildren(...items.map(s=>card(s)))}else generic(d,title)}catch(e){if(/auth|session|401/i.test(e.message)){sessionStorage.removeItem(KEY);setContext(null);renderPreview()}else content.innerHTML=`<div class="empty error"><span>!</span><h2>暂时无法读取</h2><p>${esc(e.message)}</p></div>`}}
-async function boot(){renderSummary();if(token()){try{setContext(await request('/context'))}catch{sessionStorage.removeItem(KEY);setContext(null)}}else setContext(null);load()}
-document.querySelectorAll('.nav-item').forEach(b=>b.onclick=()=>load(b.dataset.view));$('#session-button').onclick=()=>{$('#session-token').value='';dialog.showModal()};$('#clear-session').onclick=()=>{sessionStorage.removeItem(KEY);setContext(null);load()};$('#session-form').onsubmit=e=>{const v=$('#session-token').value.trim().replace(/^Bearer\s+/i,'');if(!v)return;e.preventDefault();sessionStorage.setItem(KEY,v);dialog.close();boot()};boot();
+const API = 'https://api.re8ch.com/catalog/v1', KEY = 're8ch.catalog.access-token';
+const views = {
+  market: ['服务市场', '/services', '浏览组织可购买的服务，查看计量与价格。'],
+  consumption: ['我的消费', '/subscriptions', '当前组织的订阅与权益。'],
+  products: ['我的产品', '/services', '组织签发的商品、价格版本与发布状态。'],
+  earnings: ['供应商收入', '/earnings', '供应商收入、平台费与退款。'],
+  resources: ['外援资源', '/resources', '组织拥有的算力、MCP 工具与集群入口。'],
+  api: ['API 契约', null, '静态页面只调用 Catalog BFF；Billing 负责权威结算。'],
+};
+const preview = [
+  { name: 'Bifurcate Compute', kind: '外援算力', description: '按能力、地区与 meter 合同表达组织拥有的计算资源。', meter: 'compute_second' },
+  { name: 'ConnecTool MCP', kind: 'AI 工具', description: '通过 HTTPS、OAuth metadata 与工具清单验证远程 MCP 服务。', meter: 'tool_call' },
+  { name: 'AmongClusters', kind: '集群与设备', description: '登记 Kubernetes 集群和 SSH 设备能力；平台不保存凭据、不执行 SSH。', meter: 'resource_hour' },
+];
+const providers = { bifurcate: ['Bifurcate', '外援算力'], connectool: ['ConnecTool', 'AI 工具'], among_clusters: ['AmongClusters', '集群与设备'] };
+const endpoints = [['GET', '/context', '当前用户、active organization 与成员角色'], ['GET', '/services', '市场和组织签发的商品'], ['POST', '/services', '创建组织商品'], ['PATCH', '/services/{serviceRef}', '更新商品草稿'], ['POST', '/services/{serviceRef}/prices', '发布不可变价格版本'], ['POST', '/services/{serviceRef}/dependencies', '声明 requires、bundles 或 recommends'], ['POST', '/services/{serviceRef}/publish', '健康校验后发布商品'], ['GET · POST', '/resources', '读取或登记外援资源'], ['POST', '/quotes', '冻结价格并预留 Credits'], ['POST', '/quotes/{quoteId}/confirm', '确认报价并创建 entitlement'], ['GET', '/subscriptions', '消费组织的订阅与权益'], ['GET', '/usage', '逐项用量、计价与扣款'], ['GET', '/earnings', '供应商收入、平台费与退款']];
+// Lucide-style outline icons, inlined so the page needs no third-party script under its CSP.
+const icons = {
+  store: '<path d="M3 9.5 4.6 4h14.8L21 9.5"/><path d="M3 9.5h18v1a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v7h14v-7"/><path d="M10 20v-4h4v4"/>',
+  receipt: '<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+  package: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>',
+  coins: '<circle cx="9" cy="9" r="5"/><path d="M14.6 10.2A5 5 0 1 1 10.2 19"/><path d="M9 7v4"/>',
+  server: '<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+  code: '<path d="m9 8-4 4 4 4M15 8l4 4-4 4"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/>',
+  shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="M12 8v4M12 16h.01"/>',
+};
+const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name] || ''}</svg>`;
+const $ = s => document.querySelector(s), token = () => sessionStorage.getItem(KEY) || '';
+const content = $('#content'), notice = $('#notice'), summary = $('#summary'), dialog = $('#session-dialog');
+const esc = v => { const d = document.createElement('div'); d.textContent = String(v ?? ''); return d.innerHTML; };
+const initials = name => { const words = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/); return (words.length > 1 ? words.map(w => [...w][0]).join('') : [...words[0]].slice(0, 2).join('')).slice(0, 2).toUpperCase() || '?'; };
+let current = 'market';
+
+async function request(path) {
+  if (!token()) throw Error('AUTH_REQUIRED');
+  const r = await fetch(API + path, { headers: { Authorization: `Bearer ${token()}` }, cache: 'no-store' }), d = await r.json().catch(() => ({}));
+  if (!r.ok) throw Error(d.error || `Catalog API ${r.status}`);
+  return d;
+}
+
+function setContext(ctx) {
+  const role = ctx?.memberships?.find(m => m.tenantRef === ctx.activeTenantRef)?.role;
+  $('#context-state').textContent = ctx ? ctx.activeTenantRef : '访客预览';
+  $('#context-state').title = ctx ? ctx.activeTenantRef : '';
+  $('#context-state').classList.toggle('connected', !!ctx);
+  $('#context-hint').textContent = ctx ? `角色：${role || '成员'}。在 User Hub 切换组织后重新连接。` : '连接 Identity 会话后读取所属组织的数据。';
+  $('#session-button').textContent = ctx ? '切换' : '连接会话';
+  $('#clear-session').hidden = !ctx;
+  notice.hidden = !!ctx;
+}
+
+function renderSummary(v = {}) {
+  summary.replaceChildren(...[['已购服务', v.subscriptions ?? '—'], ['本周期用量', v.usage ?? '—'], ['已发布商品', v.products ?? '—'], ['供应商收入', v.earnings ?? '—']].map(([l, n]) => {
+    const a = document.createElement('article');
+    a.innerHTML = `<span>${l}</span><strong>${esc(n)}</strong>`;
+    return a;
+  }));
+}
+
+// Same algorithm as User Hub's layoutHoneycomb(): fill rows by container width, offset every other row.
+function layoutHoneycomb(comb, force = false) {
+  const items = [...comb.querySelectorAll('.hex')];
+  const style = getComputedStyle(comb);
+  const size = parseFloat(style.getPropertyValue('--hex-w')) || 96;
+  const gap = parseFloat(style.getPropertyValue('--hex-gap')) || 8;
+  const perRow = Math.max(1, Math.min(Number(comb.dataset.hexMax) || Infinity, Math.floor((comb.clientWidth + gap) / (size + gap))));
+  const key = `${perRow}:${items.length}`;
+  if (!force && comb.dataset.hexLayout === key) return;
+  comb.dataset.hexLayout = key;
+  const rows = [];
+  let row = null, count = 0, capacity = perRow;
+  for (const item of items) {
+    if (!row || count >= capacity) {
+      const shifted = perRow > 1 && rows.length % 2 === 1;
+      row = document.createElement('div');
+      row.className = `hex-row${shifted ? ' is-shifted' : ''}`;
+      capacity = shifted ? perRow - 1 : perRow;
+      rows.push(row); count = 0;
+    }
+    row.append(item); count += 1;
+  }
+  let grid = comb.querySelector(':scope > .hex-grid');
+  if (!grid) { grid = document.createElement('div'); grid.className = 'hex-grid'; comb.append(grid); }
+  grid.replaceChildren(...rows);
+  comb.classList.toggle('is-single', perRow === 1);
+}
+const honeycombObserver = 'ResizeObserver' in window ? new ResizeObserver(entries => { for (const e of entries) if (e.target.isConnected) layoutHoneycomb(e.target); else honeycombObserver.unobserve(e.target); }) : null;
+
+function serviceView(s) {
+  return {
+    name: s.name || s.serviceRef || '未命名服务', kind: s.kind || s.serviceKind || '服务', description: s.description || '暂无说明',
+    meter: s.meter || s.meterCode || '—', price: s.price?.display || s.price?.currency || '', purchasable: !!s.purchasable, ref: s.serviceRef || '',
+  };
+}
+
+function detail(s, locked) {
+  const panel = document.createElement('article');
+  panel.className = 'detail-panel';
+  panel.innerHTML = `<div class="detail-top"><span class="detail-mark">${esc(initials(s.name))}</span><div><h3>${esc(s.name)}</h3><span class="status ${s.purchasable ? 'ok' : ''}">${s.purchasable ? '可购买' : '预览'}</span></div></div>
+<p>${esc(s.description)}</p>
+<dl class="facts"><dt>类型</dt><dd>${esc(s.kind)}</dd>${s.ref ? `<dt>服务编号</dt><dd><code>${esc(s.ref)}</code></dd>` : ''}<dt>计量</dt><dd><code>${esc(s.meter)}</code></dd><dt>价格</dt><dd>${esc(s.price || (locked ? '连接会话后查看' : '尚未发布价格'))}</dd></dl>
+${locked ? '<div class="button-row"><button class="primary" type="button" data-connect>连接会话查看价格</button></div>' : ''}`;
+  panel.querySelector('[data-connect]')?.addEventListener('click', openSession);
+  return panel;
+}
+
+// Services render as a honeycomb that selects one item, with its details beside it.
+function renderServices(items, { title, hint, locked = false } = {}) {
+  const list = items.map(serviceView);
+  const card = document.createElement('section');
+  card.className = 'glass section-card';
+  card.innerHTML = `<h2>${esc(title)}</h2><p class="muted">${esc(hint)}</p>`;
+  if (!list.length) { card.append($('#empty-template').content.cloneNode(true)); content.replaceChildren(card); return; }
+  const layout = document.createElement('div'), comb = document.createElement('div'), slot = document.createElement('div');
+  layout.className = 'service-layout'; comb.className = 'hex-comb';
+  const select = i => {
+    comb.querySelectorAll('.hex').forEach((h, j) => h.setAttribute('aria-pressed', String(i === j)));
+    slot.replaceChildren(detail(list[i], locked));
+  };
+  list.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'hex'; b.setAttribute('aria-pressed', 'false');
+    b.innerHTML = `<span class="hex-mark" aria-hidden="true">${esc(initials(s.name))}</span><span class="hex-name">${esc(s.name)}</span><span class="status ${s.purchasable ? 'ok' : ''}">${s.purchasable ? '可购买' : '预览'}</span>`;
+    b.onclick = () => select(i);
+    comb.append(b);
+  });
+  layout.append(comb, slot); card.append(layout);
+  if (locked) card.insertAdjacentHTML('beforeend', '<p class="footnote">预览数据仅展示产品形态，不是真实账单记录。</p>');
+  content.replaceChildren(card);
+  layoutHoneycomb(comb, true); honeycombObserver?.observe(comb);
+  select(0);
+}
+
+function renderPreview() {
+  renderServices(preview, { title: '示例服务', hint: '点选一个服务，旁边显示计量方式与说明。', locked: true });
+  renderSummary();
+}
+
+function renderApi() {
+  const card = document.createElement('section');
+  card.className = 'glass section-card';
+  card.innerHTML = `<h2>Catalog BFF</h2><p class="muted"><code>${API}</code> · Bearer session issued by RE8CH Identity</p><div class="rows api-rows">${endpoints.map(([m, p, d]) => `<article><span class="method">${m}</span><code>${esc(p)}</code><p>${d}</p></article>`).join('')}</div>`;
+  content.replaceChildren(card);
+}
+
+function renderRecords(data, title) {
+  const rows = data.items || data.subscriptions || data.ratings || data.allocations || [];
+  const card = document.createElement('section');
+  card.className = 'glass section-card';
+  card.innerHTML = `<h2>${esc(title)}</h2><p class="muted">${rows.length ? `共 ${rows.length} 条记录` : '暂无记录'}</p>`;
+  if (!rows.length) { card.append($('#empty-template').content.cloneNode(true)); content.replaceChildren(card); return; }
+  const list = document.createElement('div');
+  list.className = 'rows';
+  list.innerHTML = rows.map(r => `<article><div><span class="kind">${esc(r.serviceRef && r.name ? r.serviceRef : title)}</span><h3>${esc(r.name || r.serviceRef || r.id || '记录')}</h3></div><span class="pill">${esc(r.status || r.lifecycle || r.amount || 'active')}</span></article>`).join('');
+  card.append(list);
+  content.replaceChildren(card);
+}
+
+function renderError(message) {
+  content.innerHTML = `<div class="empty error"><h2>暂时无法读取</h2><p>${esc(message)}</p></div>`;
+}
+
+async function load(view = current) {
+  current = view;
+  const [title, path, subtitle] = views[view];
+  $('#view-title').textContent = title;
+  $('#view-subtitle').textContent = subtitle;
+  document.querySelectorAll('.nav-item').forEach(i => { const on = i.dataset.view === view; i.classList.toggle('active', on); on ? i.setAttribute('aria-current', 'page') : i.removeAttribute('aria-current'); });
+  if (view === 'api') return renderApi();
+  if (!token()) return renderPreview();
+  content.innerHTML = '<div class="loader">正在读取组织数据…</div>';
+  try {
+    const d = await request(path);
+    if (current !== view) return;
+    if (view === 'market') renderServices(d.items || [], { title: '可购买的服务', hint: '点选一个服务，旁边显示计量方式与价格。' });
+    else if (view === 'products') renderServices(d.items || [], { title: '组织商品', hint: '本组织签发的商品；价格版本发布后不可修改。' });
+    else if (view === 'resources') renderServices((d.providers || []).map(p => ({ name: providers[p]?.[0] || p, kind: providers[p]?.[1] || '外援资源', description: '组织拥有的外援资源入口，凭据保留在提供方。', meter: 'provider-defined', serviceRef: p })), { title: '资源提供方', hint: '外援资源由提供方托管，Catalog 只登记能力与计量。' });
+    else renderRecords(d, title);
+  } catch (e) {
+    if (/auth|session|401/i.test(e.message)) { sessionStorage.removeItem(KEY); setContext(null); renderPreview(); } else renderError(e.message);
+  }
+}
+
+async function boot() {
+  renderSummary();
+  if (token()) { try { setContext(await request('/context')); } catch { sessionStorage.removeItem(KEY); setContext(null); } } else setContext(null);
+  load();
+}
+
+function openSession() { $('#session-token').value = ''; dialog.showModal(); }
+document.querySelectorAll('[data-icon]').forEach(i => { i.outerHTML = icon(i.dataset.icon); });
+document.querySelectorAll('.nav-item').forEach(b => b.onclick = () => load(b.dataset.view));
+$('#session-button').onclick = openSession;
+$('#notice-connect').onclick = openSession;
+$('#clear-session').onclick = () => { sessionStorage.removeItem(KEY); setContext(null); load(); };
+$('#session-form').onsubmit = e => {
+  const v = $('#session-token').value.trim().replace(/^Bearer\s+/i, '');
+  if (e.submitter?.value === 'cancel' || !v) return;
+  e.preventDefault(); sessionStorage.setItem(KEY, v); dialog.close(); boot();
+};
+boot();
