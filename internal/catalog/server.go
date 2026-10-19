@@ -2,8 +2,11 @@ package catalog
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,10 +16,12 @@ import (
 )
 
 type Config struct {
-	IdentityURL, BillingROURL, BillingRWURL       string
-	BillingROToken, BillingRWToken                string
-	BifurcateURL, ConnecToolURL, AmongClustersURL string
-	CatalogOrigin                                 string
+	IdentityUserURL, IdentityRestURL                  string
+	BillingROURL, BillingRWURL                        string
+	BillingROToken, BillingRWToken                    string
+	BifurcateURL, ConnecToolURL, AmongClustersURL     string
+	BifurcateTenantContextSecret, BifurcateWriteToken string
+	CatalogOrigin                                     string
 }
 
 type Server struct {
@@ -28,6 +33,8 @@ type membership struct {
 	TenantRef string `json:"tenantRef"`
 	Role      string `json:"role"`
 	Status    string `json:"status"`
+	Kind      string `json:"kind,omitempty"`
+	Name      string `json:"displayName,omitempty"`
 }
 type identityContext struct {
 	UserID          string       `json:"userId"`
@@ -41,9 +48,12 @@ func New(cfg Config, static http.Handler) *Server {
 
 func ConfigFromEnv() Config {
 	return Config{
-		IdentityURL: os.Getenv("IDENTITY_API_URL"), BillingROURL: os.Getenv("BILLING_RO_URL"), BillingRWURL: os.Getenv("BILLING_RW_URL"),
+		IdentityUserURL: env("IDENTITY_USER_URL", "http://supabase-identity-auth.supabase-identity.svc:9999/user"),
+		IdentityRestURL: env("IDENTITY_REST_URL", "http://supabase-identity-rest-ro.supabase-identity.svc:3000"),
+		BillingROURL:    os.Getenv("BILLING_RO_URL"), BillingRWURL: os.Getenv("BILLING_RW_URL"),
 		BillingROToken: os.Getenv("BILLING_RO_TOKEN"), BillingRWToken: os.Getenv("BILLING_RW_TOKEN"),
 		BifurcateURL: os.Getenv("BIFURCATE_URL"), ConnecToolURL: os.Getenv("CONNECTOOL_URL"), AmongClustersURL: os.Getenv("AMONG_CLUSTERS_URL"),
+		BifurcateTenantContextSecret: os.Getenv("BIFURCATE_TENANT_CONTEXT_SECRET"), BifurcateWriteToken: os.Getenv("BIFURCATE_WRITE_TOKEN"),
 		CatalogOrigin: env("CATALOG_ORIGIN", "https://catalog.re8ch.com"),
 	}
 }
@@ -104,29 +114,72 @@ func security(next http.Handler, allowedOrigin string) http.Handler {
 }
 
 func (s *Server) identity(r *http.Request) (identityContext, error) {
-	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+	bearer := r.Header.Get("Authorization")
+	if !strings.HasPrefix(bearer, "Bearer ") {
 		return identityContext{}, errors.New("authentication required")
 	}
-	req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, strings.TrimRight(s.cfg.IdentityURL, "/")+"/auth/v2/catalog-context", nil)
-	req.Header.Set("Authorization", r.Header.Get("Authorization"))
-	resp, err := s.client.Do(req)
+	userReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.cfg.IdentityUserURL, nil)
 	if err != nil {
-		return identityContext{}, err
+		return identityContext{}, errors.New("identity configuration invalid")
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	userReq.Header.Set("Authorization", bearer)
+	userResp, err := s.client.Do(userReq)
+	if err != nil {
+		return identityContext{}, errors.New("identity unavailable")
+	}
+	defer userResp.Body.Close()
+	if userResp.StatusCode != http.StatusOK {
 		return identityContext{}, errors.New("identity rejected session")
 	}
-	var ctx identityContext
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&ctx) != nil || ctx.UserID == "" || ctx.ActiveTenantRef == "" {
-		return identityContext{}, errors.New("invalid identity context")
+	var user struct {
+		ID string `json:"id"`
 	}
-	for _, m := range ctx.Memberships {
-		if m.TenantRef == ctx.ActiveTenantRef && m.Status == "active" {
-			return ctx, nil
+	if json.NewDecoder(io.LimitReader(userResp.Body, 1<<20)).Decode(&user) != nil || user.ID == "" {
+		return identityContext{}, errors.New("invalid identity session")
+	}
+	contextURL := strings.TrimRight(s.cfg.IdentityRestURL, "/") + "/rpc/my_tenant_runtime_contexts"
+	contextReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, contextURL, strings.NewReader("{}"))
+	if err != nil {
+		return identityContext{}, errors.New("identity configuration invalid")
+	}
+	contextReq.Header.Set("Authorization", bearer)
+	contextReq.Header.Set("Content-Type", "application/json")
+	contextReq.Header.Set("Accept", "application/json")
+	contextResp, err := s.client.Do(contextReq)
+	if err != nil {
+		return identityContext{}, errors.New("organization authority unavailable")
+	}
+	defer contextResp.Body.Close()
+	if contextResp.StatusCode != http.StatusOK {
+		return identityContext{}, errors.New("organization authority rejected session")
+	}
+	var rows []struct {
+		TenantRef string `json:"tenant_ref"`
+		Role      string `json:"tenant_role"`
+		Kind      string `json:"tenant_kind"`
+		Name      string `json:"display_name"`
+		Active    bool   `json:"is_active"`
+	}
+	if json.NewDecoder(io.LimitReader(contextResp.Body, 1<<20)).Decode(&rows) != nil {
+		return identityContext{}, errors.New("invalid organization context")
+	}
+	ctx := identityContext{UserID: user.ID}
+	for _, row := range rows {
+		if row.TenantRef == "" || (row.Role != "admin" && row.Role != "operator" && row.Role != "viewer") {
+			return identityContext{}, errors.New("invalid organization context")
+		}
+		ctx.Memberships = append(ctx.Memberships, membership{TenantRef: row.TenantRef, Role: row.Role, Status: "active", Kind: row.Kind, Name: row.Name})
+		if row.Active {
+			if ctx.ActiveTenantRef != "" {
+				return identityContext{}, errors.New("multiple active organizations")
+			}
+			ctx.ActiveTenantRef = row.TenantRef
 		}
 	}
-	return identityContext{}, errors.New("active organization membership required")
+	if ctx.ActiveTenantRef == "" {
+		return identityContext{}, errors.New("active organization membership required")
+	}
+	return ctx, nil
 }
 
 func roles(ctx identityContext, allowed ...string) bool {
@@ -139,6 +192,13 @@ func roles(ctx identityContext, allowed ...string) bool {
 			}
 		}
 	}
+	return false
+}
+func requireRole(ctx identityContext, w http.ResponseWriter, allowed ...string) bool {
+	if roles(ctx, allowed...) {
+		return true
+	}
+	write(w, http.StatusForbidden, map[string]string{"error": "organization role does not permit this action"})
 	return false
 }
 func tenants(ctx identityContext) []string {
@@ -222,8 +282,7 @@ func (s *Server) registerService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !roles(ctx, "owner", "admin", "product-editor") {
-		write(w, 403, map[string]string{"error": "product editor role required"})
+	if !requireRole(ctx, w, "admin") {
 		return
 	}
 	v, e := decode(r)
@@ -241,6 +300,9 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !requireRole(ctx, w, "admin") {
+		return
+	}
 	v, e := decode(r)
 	if e != nil {
 		write(w, 400, map[string]string{"error": "invalid JSON"})
@@ -255,8 +317,7 @@ func (s *Server) publishPrice(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !roles(ctx, "owner", "admin", "pricing-admin") {
-		write(w, 403, map[string]string{"error": "pricing role required"})
+	if !requireRole(ctx, w, "admin") {
 		return
 	}
 	v, _ := decode(r)
@@ -269,6 +330,9 @@ func (s *Server) putDependency(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !requireRole(ctx, w, "admin") {
+		return
+	}
 	v, _ := decode(r)
 	p := merge(actorPayload(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_dependency_service_ref": v["dependencyServiceRef"], "p_relationship": v["relationship"]})
 	status, data := s.rpc(r, true, "billing_service_dependency_put", p)
@@ -277,6 +341,9 @@ func (s *Server) putDependency(w http.ResponseWriter, r *http.Request) {
 func (s *Server) publishService(w http.ResponseWriter, r *http.Request) {
 	ctx, ok := requireContext(s, w, r)
 	if !ok {
+		return
+	}
+	if !requireRole(ctx, w, "admin") {
 		return
 	}
 	p := merge(actorPayload(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_lifecycle": "published"})
@@ -289,11 +356,55 @@ func (s *Server) resources(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	write(w, 200, map[string]any{"tenantRef": ctx.ActiveTenantRef, "providers": []string{"bifurcate", "connectool", "among_clusters"}})
+	if s.cfg.BifurcateURL == "" {
+		write(w, 200, map[string]any{"tenantRef": ctx.ActiveTenantRef, "providers": []string{"bifurcate", "connectool", "among_clusters"}, "items": []any{}})
+		return
+	}
+	if s.cfg.BifurcateTenantContextSecret == "" {
+		write(w, 503, map[string]string{"error": "Bifurcate tenant verification unavailable"})
+		return
+	}
+	target, err := url.JoinPath(s.cfg.BifurcateURL, "api/v1/resources")
+	if err != nil {
+		write(w, 500, map[string]string{"error": "provider URL invalid"})
+		return
+	}
+	req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
+	s.signBifurcate(req, ctx.ActiveTenantRef, false)
+	resp, err := s.client.Do(req)
+	if err != nil {
+		write(w, 502, map[string]string{"error": "Bifurcate unavailable"})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		relay(w, resp.StatusCode, data)
+		return
+	}
+	var items []any
+	if json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&items) != nil {
+		write(w, 502, map[string]string{"error": "invalid Bifurcate response"})
+		return
+	}
+	write(w, 200, map[string]any{"tenantRef": ctx.ActiveTenantRef, "providers": []string{"bifurcate", "connectool", "among_clusters"}, "items": items})
+}
+
+func (s *Server) signBifurcate(req *http.Request, tenantRef string, mutation bool) {
+	mac := hmac.New(sha256.New, []byte(s.cfg.BifurcateTenantContextSecret))
+	mac.Write([]byte(tenantRef))
+	req.Header.Set("X-RE8CH-Tenant", tenantRef)
+	req.Header.Set("X-RE8CH-Tenant-Signature", fmt.Sprintf("sha256=%x", mac.Sum(nil)))
+	if mutation && s.cfg.BifurcateWriteToken != "" {
+		req.Header.Set("Authorization", "Bearer "+s.cfg.BifurcateWriteToken)
+	}
 }
 func (s *Server) createResource(w http.ResponseWriter, r *http.Request) {
 	ctx, ok := requireContext(s, w, r)
 	if !ok {
+		return
+	}
+	if !requireRole(ctx, w, "admin", "operator") {
 		return
 	}
 	v, e := decode(r)
@@ -315,7 +426,15 @@ func (s *Server) createResource(w http.ResponseWriter, r *http.Request) {
 	body, _ := json.Marshal(v["spec"])
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-RE8CH-Tenant", ctx.ActiveTenantRef)
+	if kind == "bifurcate" {
+		if s.cfg.BifurcateTenantContextSecret == "" || s.cfg.BifurcateWriteToken == "" {
+			write(w, 503, map[string]string{"error": "Bifurcate tenant write authorization unavailable"})
+			return
+		}
+		s.signBifurcate(req, ctx.ActiveTenantRef, true)
+	} else {
+		req.Header.Set("X-RE8CH-Tenant", ctx.ActiveTenantRef)
+	}
 	resp, err := s.client.Do(req)
 	if err != nil {
 		write(w, 502, map[string]string{"error": "provider unavailable"})

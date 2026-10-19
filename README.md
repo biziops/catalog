@@ -1,11 +1,24 @@
 # RE8CH Catalog
 
 Organization product, pricing, external-resource and consumption workspace for `catalog.re8ch.com`.
-The browser is static and calls only the Catalog BFF. Identity remains authoritative for active
-organization membership; Billing Supabase remains authoritative for products, prices and Credits.
+The browser is static and calls only the Catalog BFF. User Hub's GoTrue session and
+`my_tenant_runtime_contexts` RPC are authoritative for the signed-in user, memberships and the
+single active organization. Billing Supabase remains authoritative for products, prices and Credits.
 
 The BFF never accepts a tenant header as authority and never exposes its Billing PostgREST tokens.
 External provider credentials remain with Bifurcate, ConnecTool or AmongClusters providers.
+For Bifurcate, the BFF signs the verified active organization with
+`BIFURCATE_TENANT_CONTEXT_SECRET`; browser tenant headers are ignored. Mutations additionally use
+the server-only `BIFURCATE_WRITE_TOKEN`.
+
+## Runtime identity contract
+
+Configure `IDENTITY_USER_URL` for the User Hub/GoTrue `/user` endpoint and
+`IDENTITY_REST_URL` for the User Hub PostgREST base. The BFF calls
+`POST /rpc/my_tenant_runtime_contexts` with the user's bearer token and accepts exactly one row with
+`is_active=true`. User Hub's normalized `admin`, `operator`, and `viewer` roles drive Catalog
+authorization. The logical organization reference, never a shared runtime class or browser-selected
+header, is the Bifurcate ownership key.
 
 ## Static preview
 
