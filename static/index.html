@@ -15,8 +15,8 @@
 <a class="sidebar-brand" href="https://re8ch.com"><span class="brand-mark" aria-hidden="true">R8</span><span class="sidebar-identity"><strong>RE8CH Catalog</strong><span>产品、价格与消费</span></span></a>
 <div class="org-context">
 <span class="org-context-label">当前组织</span>
-<div class="org-context-row"><span id="context-state" class="context-state">访客预览</span><button id="session-button" class="small-button" type="button">连接会话</button></div>
-<p id="context-hint" class="org-context-hint">连接 Identity 会话后读取所属组织的数据。</p>
+<div class="org-context-row"><span id="context-state" class="context-state">访客预览</span><button id="session-button" class="small-button" type="button">登录</button></div>
+<p id="context-hint" class="org-context-hint">通过 User Hub 登录后读取当前组织的数据。</p>
 </div>
 <nav class="side-nav" aria-label="页面区域">
 <p class="nav-group">市场</p>
@@ -36,21 +36,13 @@
 <header class="page-heading"><div><h1 id="view-title">服务市场</h1><p id="view-subtitle">浏览组织可购买的服务，查看计量与价格。</p></div></header>
 <section id="notice" class="glass notice" aria-live="polite">
 <span class="notice-icon" aria-hidden="true"><i data-icon="shield"></i></span>
-<div><h2>预览模式</h2><p class="muted">查看产品形态与 API；连接 Identity bearer session 后读取所属组织的真实数据。</p></div>
-<button id="notice-connect" class="primary" type="button">连接会话</button>
+<div><h2>预览模式</h2><p class="muted">查看产品形态与 API；通过 User Hub 登录后读取当前组织的真实数据。</p></div>
+<button id="notice-connect" class="primary" type="button">通过 User Hub 登录</button>
 </section>
 <section id="summary" class="summary" aria-label="组织概况"></section>
 <section id="content" class="content" aria-live="polite"></section>
 </main>
 </div>
-<dialog id="session-dialog">
-<form method="dialog" id="session-form">
-<div class="dialog-head"><div><h2>连接当前浏览器会话</h2><p class="muted">Token 仅写入当前标签页的 <code>sessionStorage</code>，关闭标签页即清除，不会发送给静态托管商。</p></div><button value="cancel" class="icon-button" aria-label="关闭">×</button></div>
-<label for="session-token">Bearer access token</label>
-<textarea id="session-token" rows="4" autocomplete="off" spellcheck="false" placeholder="eyJ…"></textarea>
-<div class="dialog-actions"><button value="cancel" class="secondary">取消</button><button value="default" class="primary">连接</button></div>
-</form>
-</dialog>
 <template id="empty-template"><div class="empty"><h2>尚无数据</h2><p>该组织还没有此类记录。</p></div></template>
 <script src="/app.js" defer></script>
 </body>

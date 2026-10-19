@@ -1,6 +1,9 @@
 package catalog
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -9,21 +12,90 @@ import (
 )
 
 func TestContextComesFromIdentityNotTenantHeader(t *testing.T) {
-	identity := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	user := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer user" {
 			t.Fatal("bearer not forwarded")
 		}
-		io.WriteString(w, `{"userId":"00000000-0000-4000-8000-000000000001","activeTenantRef":"verified-org","memberships":[{"tenantRef":"verified-org","role":"owner","status":"active"}]}`)
+		io.WriteString(w, `{"id":"00000000-0000-4000-8000-000000000001"}`)
 	}))
-	defer identity.Close()
-	s := New(Config{IdentityURL: identity.URL}, http.NotFoundHandler())
+	defer user.Close()
+	organizations := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rpc/my_tenant_runtime_contexts" || r.Method != http.MethodPost {
+			t.Fatalf("unexpected organization request: %s %s", r.Method, r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer user" {
+			t.Fatal("bearer not forwarded")
+		}
+		io.WriteString(w, `[{"tenant_ref":"verified-org","tenant_role":"admin","tenant_kind":"enterprise","display_name":"Verified Org","is_active":true},{"tenant_ref":"personal-user","tenant_role":"admin","tenant_kind":"personal","display_name":"Personal","is_active":false}]`)
+	}))
+	defer organizations.Close()
+	s := New(Config{IdentityUserURL: user.URL, IdentityRestURL: organizations.URL}, http.NotFoundHandler())
 	r := httptest.NewRequest(http.MethodGet, "/catalog/v1/context", nil)
 	r.Header.Set("Authorization", "Bearer user")
 	r.Header.Set("X-RE8CH-Tenant", "forged-org")
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "verified-org") || strings.Contains(w.Body.String(), "forged-org") {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "verified-org") || !strings.Contains(w.Body.String(), "Verified Org") || strings.Contains(w.Body.String(), "forged-org") {
 		t.Fatalf("unexpected context response: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestBifurcateReceivesSignedActiveOrganization(t *testing.T) {
+	user := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"id":"00000000-0000-4000-8000-000000000001"}`)
+	}))
+	defer user.Close()
+	organizations := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `[{"tenant_ref":"verified-org","tenant_role":"operator","tenant_kind":"enterprise","display_name":"Verified Org","is_active":true}]`)
+	}))
+	defer organizations.Close()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-RE8CH-Tenant") != "verified-org" {
+			t.Fatalf("unexpected tenant: %q", r.Header.Get("X-RE8CH-Tenant"))
+		}
+		mac := hmac.New(sha256.New, []byte("context-secret"))
+		mac.Write([]byte("verified-org"))
+		expected := fmt.Sprintf("sha256=%x", mac.Sum(nil))
+		if r.Header.Get("X-RE8CH-Tenant-Signature") != expected {
+			t.Fatalf("unexpected signature: %q", r.Header.Get("X-RE8CH-Tenant-Signature"))
+		}
+		if r.Header.Get("Authorization") != "Bearer provider-write" {
+			t.Fatalf("unexpected provider authorization: %q", r.Header.Get("Authorization"))
+		}
+		w.WriteHeader(http.StatusCreated)
+		io.WriteString(w, `{"id":"resource-1","owner_tenant_ref":"verified-org"}`)
+	}))
+	defer provider.Close()
+	s := New(Config{
+		IdentityUserURL: user.URL, IdentityRestURL: organizations.URL,
+		BifurcateURL: provider.URL, BifurcateTenantContextSecret: "context-secret", BifurcateWriteToken: "provider-write",
+	}, http.NotFoundHandler())
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/resources", strings.NewReader(`{"providerKind":"bifurcate","spec":{"name":"worker","kind":"compute"}}`))
+	r.Header.Set("Authorization", "Bearer user")
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-RE8CH-Tenant", "forged-org")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusCreated || !strings.Contains(w.Body.String(), "verified-org") {
+		t.Fatalf("unexpected provider response: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestBifurcateFailsClosedWithoutTenantSecret(t *testing.T) {
+	user := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"id":"user"}`) }))
+	defer user.Close()
+	organizations := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `[{"tenant_ref":"verified-org","tenant_role":"operator","is_active":true}]`)
+	}))
+	defer organizations.Close()
+	s := New(Config{IdentityUserURL: user.URL, IdentityRestURL: organizations.URL, BifurcateURL: "https://bifurcate.invalid"}, http.NotFoundHandler())
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/resources", strings.NewReader(`{"providerKind":"bifurcate","spec":{}}`))
+	r.Header.Set("Authorization", "Bearer user")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("got %d: %s", w.Code, w.Body.String())
 	}
 }
 

@@ -1,4 +1,6 @@
-const API = 'https://api.re8ch.com/catalog/v1', KEY = 're8ch.catalog.access-token';
+const API = 'https://api.re8ch.com/catalog/v1', AUTH = 'https://auth.re8ch.com/auth/v1';
+const OAUTH_CLIENT_ID = '78b8cdcf-444a-43c1-aa22-c7947046e481';
+const KEY = 're8ch.catalog.access-token', PKCE_KEY = 're8ch.catalog.pkce';
 const views = {
   market: ['服务市场', '/services', '浏览组织可购买的服务，查看计量与价格。'],
   consumption: ['我的消费', '/subscriptions', '当前组织的订阅与权益。'],
@@ -28,7 +30,7 @@ const icons = {
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name] || ''}</svg>`;
 const $ = s => document.querySelector(s), token = () => sessionStorage.getItem(KEY) || '';
-const content = $('#content'), notice = $('#notice'), summary = $('#summary'), dialog = $('#session-dialog');
+const content = $('#content'), notice = $('#notice'), summary = $('#summary');
 const esc = v => { const d = document.createElement('div'); d.textContent = String(v ?? ''); return d.innerHTML; };
 const initials = name => { const words = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/); return (words.length > 1 ? words.map(w => [...w][0]).join('') : [...words[0]].slice(0, 2).join('')).slice(0, 2).toUpperCase() || '?'; };
 let current = 'market';
@@ -46,7 +48,7 @@ function setContext(ctx) {
   $('#context-state').title = ctx ? ctx.activeTenantRef : '';
   $('#context-state').classList.toggle('connected', !!ctx);
   $('#context-hint').textContent = ctx ? `角色：${role || '成员'}。在 User Hub 切换组织后重新连接。` : '连接 Identity 会话后读取所属组织的数据。';
-  $('#session-button').textContent = ctx ? '切换' : '连接会话';
+  $('#session-button').textContent = ctx ? '切换组织' : '登录';
   $('#clear-session').hidden = !ctx;
   notice.hidden = !!ctx;
 }
@@ -102,7 +104,7 @@ function detail(s, locked) {
 <p>${esc(s.description)}</p>
 <dl class="facts"><dt>类型</dt><dd>${esc(s.kind)}</dd>${s.ref ? `<dt>服务编号</dt><dd><code>${esc(s.ref)}</code></dd>` : ''}<dt>计量</dt><dd><code>${esc(s.meter)}</code></dd><dt>价格</dt><dd>${esc(s.price || (locked ? '连接会话后查看' : '尚未发布价格'))}</dd></dl>
 ${locked ? '<div class="button-row"><button class="primary" type="button" data-connect>连接会话查看价格</button></div>' : ''}`;
-  panel.querySelector('[data-connect]')?.addEventListener('click', openSession);
+  panel.querySelector('[data-connect]')?.addEventListener('click', startLogin);
   return panel;
 }
 
@@ -176,7 +178,11 @@ async function load(view = current) {
     if (current !== view) return;
     if (view === 'market') renderServices(d.items || [], { title: '可购买的服务', hint: '点选一个服务，旁边显示计量方式与价格。' });
     else if (view === 'products') renderServices(d.items || [], { title: '组织商品', hint: '本组织签发的商品；价格版本发布后不可修改。' });
-    else if (view === 'resources') renderServices((d.providers || []).map(p => ({ name: providers[p]?.[0] || p, kind: providers[p]?.[1] || '外援资源', description: '组织拥有的外援资源入口，凭据保留在提供方。', meter: 'provider-defined', serviceRef: p })), { title: '资源提供方', hint: '外援资源由提供方托管，Catalog 只登记能力与计量。' });
+    else if (view === 'resources') {
+      const items = (d.items || []).map(r => ({ ...r, serviceRef: r.id || r.resourceRef, description: r.description || '由 Bifurcate 按当前 User Hub 组织隔离。', meter: r.meter || 'provider-defined' }));
+      const fallback = (d.providers || []).map(p => ({ name: providers[p]?.[0] || p, kind: providers[p]?.[1] || '外援资源', description: '组织拥有的外援资源入口，凭据保留在提供方。', meter: 'provider-defined', serviceRef: p }));
+      renderServices(items.length ? items : fallback, { title: items.length ? '当前组织资源' : '资源提供方', hint: '组织由 User Hub 验证，资源由 Bifurcate 按租户隔离。' });
+    }
     else renderRecords(d, title);
   } catch (e) {
     if (/auth|session|401/i.test(e.message)) { sessionStorage.removeItem(KEY); setContext(null); renderPreview(); } else renderError(e.message);
@@ -185,19 +191,42 @@ async function load(view = current) {
 
 async function boot() {
   renderSummary();
+  await finishLogin();
   if (token()) { try { setContext(await request('/context')); } catch { sessionStorage.removeItem(KEY); setContext(null); } } else setContext(null);
   load();
 }
 
-function openSession() { $('#session-token').value = ''; dialog.showModal(); }
+const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function startLogin() {
+  if (token()) { location.href = 'https://auth.re8ch.com/#profile'; return; }
+  const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+  const state = base64url(crypto.getRandomValues(new Uint8Array(24)));
+  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state }));
+  const authorize = new URL(AUTH + '/oauth/authorize');
+  authorize.search = new URLSearchParams({ response_type: 'code', client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', scope: 'openid profile', code_challenge: challenge, code_challenge_method: 'S256', state }).toString();
+  location.assign(authorize);
+}
+async function finishLogin() {
+  const url = new URL(location.href), code = url.searchParams.get('code'), returnedState = url.searchParams.get('state');
+  if (!code) return;
+  let pending = null;
+  try { pending = JSON.parse(sessionStorage.getItem(PKCE_KEY) || 'null'); } catch { /* handled below */ }
+  sessionStorage.removeItem(PKCE_KEY);
+  url.searchParams.delete('code'); url.searchParams.delete('state');
+  history.replaceState(null, '', url.pathname + url.search + url.hash);
+  if (!pending?.verifier || !pending?.state || pending.state !== returnedState) throw Error('登录状态校验失败，请重新登录。');
+  const response = await fetch(AUTH + '/oauth/token?grant_type=authorization_code', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code, client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', code_verifier: pending.verifier }),
+  });
+  const session = await response.json().catch(() => ({}));
+  if (!response.ok || !session.access_token) throw Error(session.error_description || 'User Hub 登录失败');
+  sessionStorage.setItem(KEY, session.access_token);
+}
 document.querySelectorAll('[data-icon]').forEach(i => { i.outerHTML = icon(i.dataset.icon); });
 document.querySelectorAll('.nav-item').forEach(b => b.onclick = () => load(b.dataset.view));
-$('#session-button').onclick = openSession;
-$('#notice-connect').onclick = openSession;
+$('#session-button').onclick = startLogin;
+$('#notice-connect').onclick = startLogin;
 $('#clear-session').onclick = () => { sessionStorage.removeItem(KEY); setContext(null); load(); };
-$('#session-form').onsubmit = e => {
-  const v = $('#session-token').value.trim().replace(/^Bearer\s+/i, '');
-  if (e.submitter?.value === 'cancel' || !v) return;
-  e.preventDefault(); sessionStorage.setItem(KEY, v); dialog.close(); boot();
-};
-boot();
+boot().catch(e => { setContext(null); renderError(e.message); });
