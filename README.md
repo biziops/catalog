@@ -34,3 +34,14 @@ The optional bearer connector uses tab-scoped `sessionStorage`, never
 `localStorage`. Anonymous visitors see an explicit preview and the API contract,
 not synthetic billing records. Cloudflare Pages project `re8ch-catalog` and
 EdgeOne Pages both publish `static/`.
+
+Pull requests validate and package `static/` on a GitHub-hosted runner. After a
+merge to `main`, the repository's EdgeOne integration publishes the revision and
+the `static site delivery` workflow waits until `catalog.re8ch.com/index.html`
+exactly matches the validated artifact. A green workflow therefore proves that
+the production website, rather than only the source checkout, was updated.
+
+The Cloudflare Pages project is a separate publication target. Its repository
+integration or deployment credential must be repaired independently before it
+can be treated as release evidence; the production verification intentionally
+does not accept the Pages preview as a substitute for `catalog.re8ch.com`.
