@@ -40,6 +40,10 @@ merge to `main`, the repository's EdgeOne integration publishes the revision and
 the `static site delivery` workflow waits until `catalog.re8ch.com/index.html`
 exactly matches the validated artifact. A green workflow therefore proves that
 the production website, rather than only the source checkout, was updated.
+The production verification is attached to GitHub's `production` Environment.
+After it completes, a final job updates the merged pull request with the merge
+commit, artifact digest, production URL, verification result, timestamp, and
+Actions run, keeping the release receipt in the pull request timeline.
 
 The Cloudflare Pages project is a separate publication target. Its repository
 integration or deployment credential must be repaired independently before it
