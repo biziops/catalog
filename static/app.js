@@ -218,7 +218,7 @@ async function finishLogin() {
   if (!pending?.verifier || !pending?.state || pending.state !== returnedState) throw Error('登录状态校验失败，请重新登录。');
   const response = await fetch(AUTH + '/oauth/token?grant_type=authorization_code', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ code, client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', code_verifier: pending.verifier }),
+    body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', code_verifier: pending.verifier }),
   });
   const session = await response.json().catch(() => ({}));
   if (!response.ok || !session.access_token) throw Error(session.error_description || 'User Hub 登录失败');
