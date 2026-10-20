@@ -108,3 +108,68 @@ func TestMutationRequiresJSON(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 }
+
+func TestFinishQuoteForwardsExplicitOutcome(t *testing.T) {
+	user := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"id":"00000000-0000-4000-8000-000000000001"}`)
+	}))
+	defer user.Close()
+	organizations := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `[{"tenant_ref":"verified-org","tenant_role":"viewer","is_active":true}]`)
+	}))
+	defer organizations.Close()
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rpc/billing_service_quote_finish" {
+			t.Fatalf("unexpected billing path: %s", r.URL.Path)
+		}
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), `"p_quote":"quote-1"`) || !strings.Contains(string(body), `"p_success":false`) {
+			t.Fatalf("unexpected billing payload: %s", body)
+		}
+		io.WriteString(w, `{"status":"released"}`)
+	}))
+	defer billing.Close()
+	s := New(Config{IdentityUserURL: user.URL, IdentityRestURL: organizations.URL, BillingRWURL: billing.URL, BillingRWToken: "billing"}, http.NotFoundHandler())
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/quote-1/finish", strings.NewReader(`{"success":false,"jobRef":"job-1"}`))
+	r.Header.Set("Authorization", "Bearer user")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "released") {
+		t.Fatalf("unexpected response: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestFinishQuoteAcceptsRestrictedInternalToken(t *testing.T) {
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rpc/billing_service_quote_finish_internal" {
+			t.Fatalf("unexpected billing path: %s", r.URL.Path)
+		}
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), `"p_quote":"quote-1"`) || !strings.Contains(string(body), `"p_success":true`) {
+			t.Fatalf("unexpected billing payload: %s", body)
+		}
+		io.WriteString(w, `{"status":"settled"}`)
+	}))
+	defer billing.Close()
+	s := New(Config{BillingRWURL: billing.URL, BillingRWToken: "billing", QuoteFinishToken: "usage-token"}, http.NotFoundHandler())
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/quote-1/finish", strings.NewReader(`{"success":true,"jobRef":"job-1","resultHash":"sha256:abc"}`))
+	r.Header.Set("Authorization", "Bearer usage-token")
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "settled") {
+		t.Fatalf("unexpected response: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestFinishQuoteRequiresBooleanOutcome(t *testing.T) {
+	s := New(Config{}, http.NotFoundHandler())
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/quote-1/finish", strings.NewReader(`{"success":"false","jobRef":"job-1"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("got %d", w.Code)
+	}
+}
