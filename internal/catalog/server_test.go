@@ -140,13 +140,36 @@ func TestFinishQuoteForwardsExplicitOutcome(t *testing.T) {
 	}
 }
 
-func TestFinishQuoteRequiresBooleanOutcome(t *testing.T) {
-	s := New(Config{}, http.NotFoundHandler())
-	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/quote-1/finish", strings.NewReader(`{"success":"false"}`))
+func TestFinishQuoteAcceptsRestrictedInternalToken(t *testing.T) {
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rpc/billing_service_quote_finish_internal" {
+			t.Fatalf("unexpected billing path: %s", r.URL.Path)
+		}
+		body, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(body), `"p_quote":"quote-1"`) || !strings.Contains(string(body), `"p_success":true`) {
+			t.Fatalf("unexpected billing payload: %s", body)
+		}
+		io.WriteString(w, `{"status":"settled"}`)
+	}))
+	defer billing.Close()
+	s := New(Config{BillingRWURL: billing.URL, BillingRWToken: "billing", QuoteFinishToken: "usage-token"}, http.NotFoundHandler())
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/quote-1/finish", strings.NewReader(`{"success":true,"jobRef":"job-1","resultHash":"sha256:abc"}`))
+	r.Header.Set("Authorization", "Bearer usage-token")
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
-	if w.Code != http.StatusUnauthorized {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "settled") {
+		t.Fatalf("unexpected response: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestFinishQuoteRequiresBooleanOutcome(t *testing.T) {
+	s := New(Config{}, http.NotFoundHandler())
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/quote-1/finish", strings.NewReader(`{"success":"false","jobRef":"job-1"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest {
 		t.Fatalf("got %d", w.Code)
 	}
 }

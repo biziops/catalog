@@ -21,6 +21,7 @@ type Config struct {
 	BillingROToken, BillingRWToken                    string
 	BifurcateURL, ConnecToolURL, AmongClustersURL     string
 	BifurcateTenantContextSecret, BifurcateWriteToken string
+	QuoteFinishToken                                  string
 	CatalogOrigin                                     string
 }
 
@@ -54,7 +55,8 @@ func ConfigFromEnv() Config {
 		BillingROToken: os.Getenv("BILLING_RO_TOKEN"), BillingRWToken: os.Getenv("BILLING_RW_TOKEN"),
 		BifurcateURL: os.Getenv("BIFURCATE_URL"), ConnecToolURL: os.Getenv("CONNECTOOL_URL"), AmongClustersURL: os.Getenv("AMONG_CLUSTERS_URL"),
 		BifurcateTenantContextSecret: os.Getenv("BIFURCATE_TENANT_CONTEXT_SECRET"), BifurcateWriteToken: os.Getenv("BIFURCATE_WRITE_TOKEN"),
-		CatalogOrigin: env("CATALOG_ORIGIN", "https://catalog.re8ch.com"),
+		QuoteFinishToken: os.Getenv("BILLING_USAGE_TOKEN"),
+		CatalogOrigin:    env("CATALOG_ORIGIN", "https://catalog.re8ch.com"),
 	}
 }
 
@@ -465,10 +467,6 @@ func (s *Server) confirmQuote(w http.ResponseWriter, r *http.Request) {
 	relay(w, status, data)
 }
 func (s *Server) finishQuote(w http.ResponseWriter, r *http.Request) {
-	ctx, ok := requireContext(s, w, r)
-	if !ok {
-		return
-	}
 	v, err := decode(r)
 	if err != nil {
 		write(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
@@ -477,6 +475,24 @@ func (s *Server) finishQuote(w http.ResponseWriter, r *http.Request) {
 	success, ok := v["success"].(bool)
 	if !ok {
 		write(w, http.StatusBadRequest, map[string]string{"error": "success must be a boolean"})
+		return
+	}
+	jobRef, _ := v["jobRef"].(string)
+	resultHash, _ := v["resultHash"].(string)
+	if strings.TrimSpace(jobRef) == "" || (success && strings.TrimSpace(resultHash) == "") {
+		write(w, http.StatusBadRequest, map[string]string{"error": "jobRef and successful resultHash are required"})
+		return
+	}
+	bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if s.cfg.QuoteFinishToken != "" && hmac.Equal([]byte(bearer), []byte(s.cfg.QuoteFinishToken)) {
+		status, data := s.rpc(r, true, "billing_service_quote_finish_internal", map[string]any{
+			"p_quote": r.PathValue("quoteId"), "p_success": success,
+		})
+		relay(w, status, data)
+		return
+	}
+	ctx, ok := requireContext(s, w, r)
+	if !ok {
 		return
 	}
 	p := merge(actorPayload(ctx), map[string]any{"p_quote": r.PathValue("quoteId"), "p_success": success})
