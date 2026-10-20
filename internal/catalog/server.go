@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /catalog/v1/resources", s.createResource)
 	mux.HandleFunc("POST /catalog/v1/quotes", s.quote)
 	mux.HandleFunc("POST /catalog/v1/quotes/{quoteId}/confirm", s.confirmQuote)
+	mux.HandleFunc("POST /catalog/v1/quotes/{quoteId}/finish", s.finishQuote)
 	mux.HandleFunc("GET /catalog/v1/subscriptions", s.readView("billing_catalog_subscriptions"))
 	mux.HandleFunc("GET /catalog/v1/usage", s.readView("billing_catalog_usage"))
 	mux.HandleFunc("GET /catalog/v1/earnings", s.readView("billing_catalog_earnings"))
@@ -460,6 +461,25 @@ func (s *Server) confirmQuote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := merge(actorPayload(ctx), map[string]any{"p_quote": r.PathValue("quoteId"), "p_success": true})
+	status, data := s.rpc(r, true, "billing_service_quote_finish", p)
+	relay(w, status, data)
+}
+func (s *Server) finishQuote(w http.ResponseWriter, r *http.Request) {
+	ctx, ok := requireContext(s, w, r)
+	if !ok {
+		return
+	}
+	v, err := decode(r)
+	if err != nil {
+		write(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	success, ok := v["success"].(bool)
+	if !ok {
+		write(w, http.StatusBadRequest, map[string]string{"error": "success must be a boolean"})
+		return
+	}
+	p := merge(actorPayload(ctx), map[string]any{"p_quote": r.PathValue("quoteId"), "p_success": success})
 	status, data := s.rpc(r, true, "billing_service_quote_finish", p)
 	relay(w, status, data)
 }
