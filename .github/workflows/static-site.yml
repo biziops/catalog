@@ -1,0 +1,80 @@
+name: static site delivery
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-static-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate static website
+        run: |
+          test -s static/index.html
+          grep -q "RE8CH Catalog" static/index.html
+          while IFS= read -r script; do node --check "$script"; done < <(find static -type f -name '*.js' -print)
+
+      - name: Package the validated website
+        run: |
+          mkdir -p release
+          cp -R static release/static
+          printf '%s\n' "${GITHUB_SHA}" > release/revision
+
+      - name: Upload website artifact
+        id: artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: catalog-static-${{ github.sha }}
+          path: release
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Record artifact identity
+        run: |
+          echo "Validated revision: \`${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Artifact digest: \`${{ steps.artifact.outputs.artifact-digest }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  verify-production:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download validated website artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: catalog-static-${{ github.sha }}
+          path: release
+
+      - name: Verify artifact revision
+        run: test "$(cat release/revision)" = "${GITHUB_SHA}"
+
+      - name: Wait for EdgeOne production publication
+        env:
+          PUBLIC_INDEX: https://catalog.re8ch.com/index.html
+        run: |
+          expected=$(sha256sum release/static/index.html | cut -d ' ' -f 1)
+          for attempt in $(seq 1 30); do
+            actual=$(curl --fail --silent --show-error \
+              --header 'Cache-Control: no-cache' \
+              "${PUBLIC_INDEX}?release=${GITHUB_SHA}&attempt=${attempt}" | sha256sum | cut -d ' ' -f 1) || actual=unavailable
+            if [ "$actual" = "$expected" ]; then
+              echo "Verified ${PUBLIC_INDEX} at ${GITHUB_SHA}"
+              exit 0
+            fi
+            echo "Publication not visible yet (${attempt}/30); retrying in 10 seconds."
+            sleep 10
+          done
+          echo "${PUBLIC_INDEX} did not match ${GITHUB_SHA}." >&2
+          exit 1
