@@ -67,21 +67,34 @@ jobs:
 
       - name: Wait for EdgeOne production publication
         env:
-          PUBLIC_INDEX: https://catalog.re8ch.com/index.html
+          PUBLIC_URL: https://catalog.re8ch.com
         run: |
-          expected=$(sha256sum release/static/index.html | cut -d ' ' -f 1)
+          # index.html alone does not change on most releases, so compare every
+          # served file and the CSP header that static/_headers declares.
+          expected_csp=$(sed -n 's/^  Content-Security-Policy: //p' release/static/_headers)
+          files=$(cd release/static && find . -type f ! -name '_headers' ! -name '_redirects' | sed 's|^\./||' | sort)
           for attempt in $(seq 1 30); do
-            actual=$(curl --fail --silent --show-error \
-              --header 'Cache-Control: no-cache' \
-              "${PUBLIC_INDEX}?release=${GITHUB_SHA}&attempt=${attempt}" | sha256sum | cut -d ' ' -f 1) || actual=unavailable
-            if [ "$actual" = "$expected" ]; then
-              echo "Verified ${PUBLIC_INDEX} at ${GITHUB_SHA}"
+            stale=
+            for file in $files; do
+              expected=$(sha256sum "release/static/$file" | cut -d ' ' -f 1)
+              actual=$(curl --fail --silent --show-error --header 'Cache-Control: no-cache' \
+                "${PUBLIC_URL}/${file}?release=${GITHUB_SHA}&attempt=${attempt}" | sha256sum | cut -d ' ' -f 1) || actual=unavailable
+              [ "$actual" = "$expected" ] || stale="$stale $file"
+            done
+            actual_csp=$(curl --fail --silent --show-error --head --header 'Cache-Control: no-cache' \
+              "${PUBLIC_URL}/?release=${GITHUB_SHA}&attempt=${attempt}" \
+              | tr -d '\r' | sed -n 's/^[Cc]ontent-[Ss]ecurity-[Pp]olicy: //p') || actual_csp=unavailable
+            [ "$actual_csp" = "$expected_csp" ] || stale="$stale Content-Security-Policy"
+            if [ -z "$stale" ]; then
+              echo "Verified ${PUBLIC_URL} at ${GITHUB_SHA}: ${files//$'\n'/ } and Content-Security-Policy"
               exit 0
             fi
-            echo "Publication not visible yet (${attempt}/30); retrying in 10 seconds."
+            echo "Publication not visible yet (${attempt}/30):${stale}; retrying in 10 seconds."
             sleep 10
           done
-          echo "${PUBLIC_INDEX} did not match ${GITHUB_SHA}." >&2
+          echo "${PUBLIC_URL} did not match ${GITHUB_SHA}:${stale}" >&2
+          echo "Expected Content-Security-Policy: ${expected_csp}" >&2
+          echo "Served Content-Security-Policy: ${actual_csp:-none}" >&2
           exit 1
 
   report-production:
