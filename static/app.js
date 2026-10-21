@@ -70,41 +70,201 @@ function setContextUnavailable() {
 }
 
 function renderSummary(v = {}) {
-  summary.replaceChildren(...[['已购服务', v.subscriptions ?? '—'], ['本周期用量', v.usage ?? '—'], ['已发布商品', v.products ?? '—'], ['供应商收入', v.earnings ?? '—']].map(([l, n]) => {
+  summary.replaceChildren(...[['已购服务', v.subscriptions ?? '—', 2], ['本周期用量', v.usage ?? '—', 2], ['已发布商品', v.products ?? '—', 1], ['供应商收入', v.earnings ?? '—', 1]].map(([l, n, size]) => {
     const a = document.createElement('article');
+    a.className = 'hex'; a.dataset.hexSize = size;
     a.innerHTML = `<span>${l}</span><strong>${esc(n)}</strong>`;
     return a;
   }));
+  observeHoneycomb(summary);
 }
 
-// Same algorithm as User Hub's layoutHoneycomb(): fill rows by container width, offset every other row.
+// Honeycomb engine, shared by User Hub and Catalog. Each .hex in a .hex-comb
+// has a size of 1–3 (data-hex-size, else the comb's data-hex-rhythm) and is
+// centred first-fit on a cell of one pointy-top lattice whose pitch is
+// --hex-w + --hex-gap. A size-k tile is k pitches wide and is only placed where
+// it overlaps no earlier tile, so mixed sizes interlock at any width.
+const hexAppearanceKey = 're8ch.honeycomb';
+const hexPalette = { accent: 'var(--accent)', teal: '#0f766e', green: '#15803d', amber: '#b45309', rose: '#be123c', violet: '#6d28d9', slate: '#475569' };
+const hexDefaults = { tint: 'accent', palette: 'mono', fill: 0.06, edge: 0.4, field: 0.5, rhythm: 'staggered' };
+const hexColor = (value) => hexPalette[value] || (/^#[0-9a-f]{6}$/i.test(value || '') ? value : '');
+const hexClamp = (value, min, max, fallback) => Number.isFinite(Number(value)) ? Math.min(max, Math.max(min, Number(value))) : fallback;
+function readHexAppearance() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(hexAppearanceKey) || '{}') || {}; } catch { saved = {}; }
+  return {
+    tint: hexColor(saved.tint) ? saved.tint : hexDefaults.tint,
+    palette: saved.palette === 'spectrum' ? 'spectrum' : 'mono',
+    fill: hexClamp(saved.fill, 0, 0.5, hexDefaults.fill),
+    edge: hexClamp(saved.edge, 0.1, 1, hexDefaults.edge),
+    field: hexClamp(saved.field, 0, 1, hexDefaults.field),
+    rhythm: saved.rhythm === 'uniform' ? 'uniform' : 'staggered',
+  };
+}
+let hexAppearance = readHexAppearance();
+function applyHexAppearance(changes) {
+  if (changes) {
+    hexAppearance = { ...hexAppearance, ...changes };
+    try { localStorage.setItem(hexAppearanceKey, JSON.stringify(hexAppearance)); } catch { /* the page still applies it */ }
+  }
+  const root = document.documentElement.style;
+  root.setProperty('--hex-tint', hexColor(hexAppearance.tint));
+  root.setProperty('--hex-alpha', hexAppearance.fill);
+  root.setProperty('--hex-edge', hexAppearance.edge);
+  root.setProperty('--hex-field', hexAppearance.field);
+  if (!changes || 'rhythm' in changes || 'palette' in changes)
+    for (const comb of document.querySelectorAll('.hex-comb')) layoutHoneycomb(comb, true);
+}
+
+const hexRoot3 = Math.sqrt(3);
+const hexAxes = [[1, 0], [0.5, hexRoot3 / 2], [0.5, -hexRoot3 / 2]];
+// Lattice cell centre in pitch units; odd rows sit half a pitch to the right.
+const hexCentre = (col, row) => [col + (row & 1) / 2 + 0.5, row * hexRoot3 / 2];
+// Two same-orientation hexagons overlap unless an edge normal separates them.
+const hexOverlap = (dx, dy, a, b) => hexAxes.every(([nx, ny]) => Math.abs(dx * nx + dy * ny) < (a + b) / 2 - 1e-6);
+function packHoneycomb(sizes, span) {
+  const placed = [];
+  const fits = (x, y, k) => x - k / 2 > -1e-6 && x + k / 2 < span + 1e-6 &&
+    placed.every((tile) => !hexOverlap(tile.x - x, tile.y - y, tile.k, k));
+  // Back-fill at most one row above the previous tile so reading order holds.
+  let floor = 0;
+  for (const want of sizes) {
+    const k = Math.max(1, Math.min(3, Math.floor(span), Math.round(want) || 1));
+    let spot = null;
+    for (let row = Math.max(0, floor - 1); !spot && row < floor + 12; row += 1) {
+      for (let col = 0; !spot && col < Math.ceil(span); col += 1) {
+        const [x, y] = hexCentre(col, row);
+        if (fits(x, y, k)) spot = { x, y, k, row };
+      }
+    }
+    if (!spot) return null;
+    placed.push(spot); floor = spot.row;
+  }
+  return placed;
+}
+const hexHash = (text) => [...`${text}`].reduce((hash, char) => (hash * 31 + char.codePointAt(0)) >>> 0, 7);
+function hexTileSize(item, comb, index) {
+  if (hexAppearance.rhythm === 'uniform') return 1;
+  if (Number(item.dataset.hexSize)) return Number(item.dataset.hexSize);
+  const rhythm = `${comb.dataset.hexRhythm || ''}`.split(',').map(Number).filter(Boolean);
+  return rhythm.length ? rhythm[index % rhythm.length] : 1;
+}
+function tintHex(item) {
+  const own = hexColor(item.dataset.hexTint);
+  const keys = Object.keys(hexPalette);
+  const tint = own || (hexAppearance.palette === 'spectrum' ? hexPalette[keys[hexHash(item.dataset.hexKey || item.title || item.textContent) % keys.length]] : '');
+  if (tint) item.style.setProperty('--hex-tint', tint); else item.style.removeProperty('--hex-tint');
+  const alpha = item.dataset.hexAlpha;
+  if (alpha != null && alpha !== '') item.style.setProperty('--hex-alpha', hexClamp(alpha, 0, 1, hexDefaults.fill)); else item.style.removeProperty('--hex-alpha');
+}
 function layoutHoneycomb(comb, force = false) {
-  const items = [...comb.querySelectorAll('.hex')];
+  const width = comb.clientWidth;
+  if (!width) return;
   const style = getComputedStyle(comb);
   const size = parseFloat(style.getPropertyValue('--hex-w')) || 96;
   const gap = parseFloat(style.getPropertyValue('--hex-gap')) || 8;
-  const perRow = Math.max(1, Math.min(Number(comb.dataset.hexMax) || Infinity, Math.floor((comb.clientWidth + gap) / (size + gap))));
-  const key = `${perRow}:${items.length}`;
+  const pitch = size + gap;
+  const span = Math.max(1, Math.min(Number(comb.dataset.hexMax) || Infinity, (width + gap) / pitch));
+  const items = [...comb.querySelectorAll(':scope > .hex')].filter((item) => !item.hidden && !item.classList.contains('hidden'));
+  const sizes = items.map((item, index) => hexTileSize(item, comb, index));
+  const key = `${span.toFixed(3)}:${pitch}:${sizes.join('')}:${hexAppearance.palette}`;
   if (!force && comb.dataset.hexLayout === key) return;
   comb.dataset.hexLayout = key;
-  const rows = [];
-  let row = null, count = 0, capacity = perRow;
-  for (const item of items) {
-    if (!row || count >= capacity) {
-      const shifted = perRow > 1 && rows.length % 2 === 1;
-      row = document.createElement('div');
-      row.className = `hex-row${shifted ? ' is-shifted' : ''}`;
-      capacity = shifted ? perRow - 1 : perRow;
-      rows.push(row); count = 0;
-    }
-    row.append(item); count += 1;
-  }
-  let grid = comb.querySelector(':scope > .hex-grid');
-  if (!grid) { grid = document.createElement('div'); grid.className = 'hex-grid'; comb.append(grid); }
-  grid.replaceChildren(...rows);
-  comb.classList.toggle('is-single', perRow === 1);
+  if (force) delete comb.dataset.hexReady;
+  // Under one and a half pitches no row can offset, so tiles stack instead.
+  const placed = span < 1.5
+    ? items.map((_, index) => ({ x: span / 2, y: index * (2 / hexRoot3 + gap / pitch), k: 1 }))
+    : packHoneycomb(sizes, span);
+  if (!placed) return;
+  let top = Infinity; let bottom = -Infinity; let left = Infinity; let right = -Infinity;
+  const boxes = placed.map(({ x, y, k }) => {
+    const w = k * pitch - gap; const h = w * 2 / hexRoot3;
+    const box = { k, w, h, left: (x - k / 2) * pitch + gap / 2, top: y * pitch - h / 2 };
+    top = Math.min(top, box.top); bottom = Math.max(bottom, box.top + h);
+    left = Math.min(left, box.left); right = Math.max(right, box.left + w);
+    return box;
+  });
+  const shift = comb.dataset.hexAlign === 'center' ? (width - (right - left)) / 2 - left : -left;
+  items.forEach((item, index) => {
+    const box = boxes[index];
+    item.dataset.hexSpan = box.k;
+    Object.assign(item.style, { left: `${box.left + shift}px`, top: `${box.top - top}px`, width: `${box.w}px`, height: `${box.h}px` });
+    tintHex(item);
+  });
+  comb.style.height = `${Math.max(0, bottom - top)}px`;
+  requestAnimationFrame(() => { comb.dataset.hexReady = ''; });
 }
-const honeycombObserver = 'ResizeObserver' in window ? new ResizeObserver(entries => { for (const e of entries) if (e.target.isConnected) layoutHoneycomb(e.target); else honeycombObserver.unobserve(e.target); }) : null;
+const honeycombObserver = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+  for (const entry of entries) {
+    if (entry.target.isConnected) layoutHoneycomb(entry.target);
+    else honeycombObserver.unobserve(entry.target);
+  }
+}) : null;
+function observeHoneycomb(comb) {
+  layoutHoneycomb(comb, true);
+  honeycombObserver?.observe(comb);
+}
+
+// Appearance tuner: one floating hexagon opens colour, opacity and size controls.
+function mountHexTuner(t) {
+  const node = (tag, className, text) => { const item = document.createElement(tag); if (className) item.className = className; if (text != null) item.textContent = text; return item; };
+  const trigger = node('button', 'hex-tuner-trigger');
+  trigger.type = 'button'; trigger.setAttribute('aria-expanded', 'false'); trigger.setAttribute('aria-controls', 'hex-tuner');
+  trigger.setAttribute('aria-label', t('蜂窝外观')); trigger.title = t('蜂窝外观');
+  trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 20.2 7.25v9.5L12 21.5l-8.2-4.75v-9.5z"/><path d="M12 8.2 15.3 10.1v3.8L12 15.8l-3.3-1.9v-3.8z"/></svg>';
+  const panel = node('section', 'hex-tuner'); panel.id = 'hex-tuner'; panel.hidden = true;
+  panel.setAttribute('aria-label', t('蜂窝外观'));
+  const render = () => {
+    const a = hexAppearance;
+    panel.replaceChildren();
+    const head = node('div', 'hex-tuner-head');
+    head.append(node('h2', '', t('蜂窝外观')), node('p', '', t('调整六边形的颜色、透明度和大小。只保存在此浏览器。')));
+    const swatches = node('div', 'hex-swatches'); swatches.setAttribute('role', 'group'); swatches.setAttribute('aria-label', t('颜色'));
+    for (const [name, value] of Object.entries(hexPalette)) {
+      const swatch = node('button', 'hex-swatch'); swatch.type = 'button';
+      swatch.style.setProperty('--swatch', value); swatch.setAttribute('aria-pressed', String(a.tint === name));
+      swatch.setAttribute('aria-label', name); swatch.title = name;
+      swatch.addEventListener('click', () => { applyHexAppearance({ tint: name }); render(); });
+      swatches.append(swatch);
+    }
+    const custom = node('input', 'hex-swatch-custom'); custom.type = 'color';
+    custom.value = /^#/.test(a.tint) ? a.tint : '#086a9f'; custom.setAttribute('aria-label', t('自定义颜色'));
+    custom.addEventListener('change', () => { applyHexAppearance({ tint: custom.value }); render(); });
+    swatches.append(custom);
+    const choice = (label, field, options) => {
+      const row = node('div', 'hex-tuner-row'); row.append(node('span', '', t(label)));
+      const group = node('div', 'hex-segment'); group.setAttribute('role', 'group'); group.setAttribute('aria-label', t(label));
+      for (const [value, text] of options) {
+        const button = node('button', '', t(text)); button.type = 'button'; button.setAttribute('aria-pressed', String(a[field] === value));
+        button.addEventListener('click', () => { applyHexAppearance({ [field]: value }); render(); });
+        group.append(button);
+      }
+      row.append(group); return row;
+    };
+    const slider = (label, field, min, max) => {
+      const row = node('label', 'hex-tuner-row'); const value = node('output', '', `${Math.round(a[field] * 100)}%`);
+      const input = node('input'); input.type = 'range'; input.min = min; input.max = max; input.step = 1; input.value = Math.round(a[field] * 100);
+      input.addEventListener('input', () => { value.textContent = `${input.value}%`; applyHexAppearance({ [field]: Number(input.value) / 100 }); });
+      const top = node('span', 'hex-tuner-label'); top.append(node('span', '', t(label)), value);
+      row.append(top, input); return row;
+    };
+    const reset = node('button', 'hex-tuner-reset', t('恢复默认')); reset.type = 'button';
+    reset.addEventListener('click', () => { applyHexAppearance({ ...hexDefaults }); render(); });
+    panel.append(head, swatches,
+      choice('配色', 'palette', [['mono', '单色'], ['spectrum', '多彩']]),
+      choice('大小', 'rhythm', [['staggered', '错落'], ['uniform', '统一']]),
+      slider('填充透明度', 'fill', 0, 50), slider('描边透明度', 'edge', 10, 100), slider('背景蜂窝', 'field', 0, 100), reset);
+  };
+  const open = (show) => {
+    panel.hidden = !show; trigger.setAttribute('aria-expanded', String(show));
+    if (show) { render(); panel.querySelector('button')?.focus(); }
+  };
+  trigger.addEventListener('click', () => open(panel.hidden));
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !panel.hidden) { open(false); trigger.focus(); } });
+  document.addEventListener('pointerdown', (event) => { if (!panel.hidden && !panel.contains(event.target) && !trigger.contains(event.target)) open(false); });
+  document.body.append(panel, trigger);
+  return { render: () => { if (!panel.hidden) render(); trigger.setAttribute('aria-label', t('蜂窝外观')); trigger.title = t('蜂窝外观'); } };
+}
 
 function serviceView(s) {
   return {
@@ -133,6 +293,7 @@ function renderServices(items, { title, hint, locked = false } = {}) {
   if (!list.length) { card.append($('#empty-template').content.cloneNode(true)); content.replaceChildren(card); return; }
   const layout = document.createElement('div'), comb = document.createElement('div'), slot = document.createElement('div');
   layout.className = 'service-layout'; comb.className = 'hex-comb';
+  comb.dataset.hexRhythm = '2,1,1,1,1,2,1'; comb.dataset.hexAlign = 'center';
   const select = i => {
     comb.querySelectorAll('.hex').forEach((h, j) => h.setAttribute('aria-pressed', String(i === j)));
     slot.replaceChildren(detail(list[i], locked));
@@ -140,14 +301,15 @@ function renderServices(items, { title, hint, locked = false } = {}) {
   list.forEach((s, i) => {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'hex'; b.setAttribute('aria-pressed', 'false');
-    b.innerHTML = `<span class="hex-mark" aria-hidden="true">${esc(initials(s.name))}</span><span class="hex-name">${esc(s.name)}</span><span class="status ${s.purchasable ? 'ok' : ''}">${s.purchasable ? '可购买' : '预览'}</span>`;
+    b.dataset.hexKey = s.ref || s.name;
+    b.innerHTML = `<span class="hex-mark" aria-hidden="true">${esc(initials(s.name))}</span><span class="hex-name">${esc(s.name)}</span><span class="hex-desc">${esc(s.description)}</span><span class="status ${s.purchasable ? 'ok' : ''}">${s.purchasable ? '可购买' : '预览'}</span>`;
     b.onclick = () => select(i);
     comb.append(b);
   });
   layout.append(comb, slot); card.append(layout);
   if (locked) card.insertAdjacentHTML('beforeend', '<p class="footnote">预览数据仅展示产品形态，不是真实账单记录。</p>');
   content.replaceChildren(card);
-  layoutHoneycomb(comb, true); honeycombObserver?.observe(comb);
+  observeHoneycomb(comb);
   select(0);
 }
 
@@ -258,4 +420,6 @@ document.querySelectorAll('.nav-item').forEach(b => b.onclick = () => load(b.dat
 $('#session-button').onclick = startLogin;
 $('#notice-connect').onclick = startLogin;
 $('#clear-session').onclick = () => { sessionStorage.removeItem(KEY); setContext(null); load(); };
+applyHexAppearance();
+mountHexTuner(text => text);
 boot().catch(e => { setContext(null); renderError(e.message); });
