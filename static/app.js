@@ -38,9 +38,15 @@ let current = 'market';
 async function request(path) {
   if (!token()) throw Error('AUTH_REQUIRED');
   const r = await fetch(API + path, { headers: { Authorization: `Bearer ${token()}` }, cache: 'no-store' }), d = await r.json().catch(() => ({}));
-  if (!r.ok) throw Error(d.error || `Catalog API ${r.status}`);
+  if (!r.ok) {
+    const error = Error(d.error || `Catalog API ${r.status}`);
+    error.status = r.status;
+    throw error;
+  }
   return d;
 }
+
+const sessionRejected = error => error?.status === 401 || error?.status === 403 || error?.message === 'AUTH_REQUIRED';
 
 function setContext(ctx) {
   const role = ctx?.memberships?.find(m => m.tenantRef === ctx.activeTenantRef)?.role;
@@ -51,6 +57,16 @@ function setContext(ctx) {
   $('#session-button').textContent = ctx ? '切换组织' : '登录';
   $('#clear-session').hidden = !ctx;
   notice.hidden = !!ctx;
+}
+
+function setContextUnavailable() {
+  $('#context-state').textContent = '会话已连接';
+  $('#context-state').title = '';
+  $('#context-state').classList.add('connected');
+  $('#context-hint').textContent = 'Catalog 服务暂时不可用；登录会话已保留，请稍后重试。';
+  $('#session-button').textContent = '账户与组织';
+  $('#clear-session').hidden = false;
+  notice.hidden = true;
 }
 
 function renderSummary(v = {}) {
@@ -185,14 +201,27 @@ async function load(view = current) {
     }
     else renderRecords(d, title);
   } catch (e) {
-    if (/auth|session|401/i.test(e.message)) { sessionStorage.removeItem(KEY); setContext(null); renderPreview(); } else renderError(e.message);
+    if (sessionRejected(e)) { sessionStorage.removeItem(KEY); setContext(null); renderPreview(); } else renderError(e.message);
   }
 }
 
 async function boot() {
   renderSummary();
   await finishLogin();
-  if (token()) { try { setContext(await request('/context')); } catch { sessionStorage.removeItem(KEY); setContext(null); } } else setContext(null);
+  if (token()) {
+    try {
+      setContext(await request('/context'));
+    } catch (e) {
+      if (sessionRejected(e)) {
+        sessionStorage.removeItem(KEY);
+        setContext(null);
+      } else {
+        setContextUnavailable();
+        renderError(e.message);
+        return;
+      }
+    }
+  } else setContext(null);
   load();
 }
 

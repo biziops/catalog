@@ -20,6 +20,11 @@ Configure `IDENTITY_USER_URL` for the User Hub/GoTrue `/user` endpoint and
 authorization. The logical organization reference, never a shared runtime class or browser-selected
 header, is the Bifurcate ownership key.
 
+Configure `BILLING_RO_URL` and `BILLING_RW_URL` for the Billing PostgREST endpoints. Prefer
+`BILLING_JWT_SECRET`: the BFF derives five-minute `payment_app_ro` and `payment_app_rw` tokens in
+memory for each request. The legacy `BILLING_RO_TOKEN` and `BILLING_RW_TOKEN` variables remain
+supported for environments that already rotate scoped tokens externally.
+
 ## Static preview
 
 Serve `static/` directly. The provider-neutral frontend publishes unchanged to

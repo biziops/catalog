@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ type Config struct {
 	IdentityUserURL, IdentityRestURL                  string
 	BillingROURL, BillingRWURL                        string
 	BillingROToken, BillingRWToken                    string
+	BillingJWTSecret                                  string
 	BifurcateURL, ConnecToolURL, AmongClustersURL     string
 	BifurcateTenantContextSecret, BifurcateWriteToken string
 	QuoteFinishToken                                  string
@@ -53,7 +55,8 @@ func ConfigFromEnv() Config {
 		IdentityRestURL: env("IDENTITY_REST_URL", "http://supabase-identity-rest-ro.supabase-identity.svc:3000"),
 		BillingROURL:    os.Getenv("BILLING_RO_URL"), BillingRWURL: os.Getenv("BILLING_RW_URL"),
 		BillingROToken: os.Getenv("BILLING_RO_TOKEN"), BillingRWToken: os.Getenv("BILLING_RW_TOKEN"),
-		BifurcateURL: os.Getenv("BIFURCATE_URL"), ConnecToolURL: os.Getenv("CONNECTOOL_URL"), AmongClustersURL: os.Getenv("AMONG_CLUSTERS_URL"),
+		BillingJWTSecret: os.Getenv("BILLING_JWT_SECRET"),
+		BifurcateURL:     os.Getenv("BIFURCATE_URL"), ConnecToolURL: os.Getenv("CONNECTOOL_URL"), AmongClustersURL: os.Getenv("AMONG_CLUSTERS_URL"),
 		BifurcateTenantContextSecret: os.Getenv("BIFURCATE_TENANT_CONTEXT_SECRET"), BifurcateWriteToken: os.Getenv("BIFURCATE_WRITE_TOKEN"),
 		QuoteFinishToken: os.Getenv("BILLING_USAGE_TOKEN"),
 		CatalogOrigin:    env("CATALOG_ORIGIN", "https://catalog.re8ch.com"),
@@ -219,6 +222,19 @@ func (s *Server) rpc(r *http.Request, rw bool, name string, payload map[string]a
 	if rw {
 		base, token = s.cfg.BillingRWURL, s.cfg.BillingRWToken
 	}
+	if base == "" {
+		return 503, []byte(`{"error":"billing endpoint unavailable"}`)
+	}
+	if token == "" && s.cfg.BillingJWTSecret != "" {
+		role := "payment_app_ro"
+		if rw {
+			role = "payment_app_rw"
+		}
+		token = billingToken(s.cfg.BillingJWTSecret, role, time.Now())
+	}
+	if token == "" {
+		return 503, []byte(`{"error":"billing authorization unavailable"}`)
+	}
 	body, _ := json.Marshal(payload)
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, strings.TrimRight(base, "/")+"/rpc/"+name, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -231,6 +247,21 @@ func (s *Server) rpc(r *http.Request, rw bool, name string, payload map[string]a
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	return resp.StatusCode, data
+}
+
+func billingToken(secret, role string, now time.Time) string {
+	encode := func(value []byte) string { return base64.RawURLEncoding.EncodeToString(value) }
+	header := encode([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	claims, _ := json.Marshal(map[string]any{
+		"role": role,
+		"iat":  now.Unix(),
+		"exp":  now.Add(5 * time.Minute).Unix(),
+	})
+	payload := encode(claims)
+	unsigned := header + "." + payload
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(unsigned))
+	return unsigned + "." + encode(mac.Sum(nil))
 }
 
 func actorPayload(ctx identityContext) map[string]any {
