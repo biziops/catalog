@@ -3,6 +3,8 @@ package catalog
 import (
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +12,36 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestBillingRPCDerivesShortLivedScopedToken(t *testing.T) {
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
+		if len(parts) != 3 {
+			t.Fatalf("expected signed JWT, got %q", r.Header.Get("Authorization"))
+		}
+		claimsJSON, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var claims map[string]any
+		if err := json.Unmarshal(claimsJSON, &claims); err != nil {
+			t.Fatal(err)
+		}
+		if claims["role"] != "payment_app_ro" {
+			t.Fatalf("unexpected billing role: %#v", claims)
+		}
+		if r.Header.Get("apikey") == "" {
+			t.Fatal("derived token was not sent as apikey")
+		}
+		io.WriteString(w, `{"items":[]}`)
+	}))
+	defer billing.Close()
+	s := New(Config{BillingROURL: billing.URL, BillingJWTSecret: "billing-secret"}, http.NotFoundHandler())
+	status, body := s.rpc(httptest.NewRequest(http.MethodGet, "/", nil), false, "billing_services_list", map[string]any{})
+	if status != http.StatusOK || string(body) != `{"items":[]}` {
+		t.Fatalf("unexpected billing response: %d %s", status, body)
+	}
+}
 
 func TestContextComesFromIdentityNotTenantHeader(t *testing.T) {
 	user := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
