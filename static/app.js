@@ -30,10 +30,9 @@ const icons = {
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${icons[name] || ''}</svg>`;
 const $ = s => document.querySelector(s), token = () => sessionStorage.getItem(KEY) || '';
-const content = $('#content'), notice = $('#notice'), summary = $('#summary');
 const esc = v => { const d = document.createElement('div'); d.textContent = String(v ?? ''); return d.innerHTML; };
 const initials = name => { const words = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/); return (words.length > 1 ? words.map(w => [...w][0]).join('') : [...words[0]].slice(0, 2).join('')).slice(0, 2).toUpperCase() || '?'; };
-let current = 'market';
+let hive = null;
 
 async function request(path) {
   if (!token()) throw Error('AUTH_REQUIRED');
@@ -48,37 +47,6 @@ async function request(path) {
 
 const sessionRejected = error => error?.status === 401 || error?.status === 403 || error?.message === 'AUTH_REQUIRED';
 
-function setContext(ctx) {
-  const role = ctx?.memberships?.find(m => m.tenantRef === ctx.activeTenantRef)?.role;
-  $('#context-state').textContent = ctx ? ctx.activeTenantRef : '访客预览';
-  $('#context-state').title = ctx ? ctx.activeTenantRef : '';
-  $('#context-state').classList.toggle('connected', !!ctx);
-  $('#context-hint').textContent = ctx ? `角色：${role || '成员'}。在 User Hub 切换组织后重新连接。` : '连接 Identity 会话后读取所属组织的数据。';
-  $('#session-button').textContent = ctx ? '切换组织' : '登录';
-  $('#clear-session').hidden = !ctx;
-  notice.hidden = !!ctx;
-}
-
-function setContextUnavailable() {
-  $('#context-state').textContent = '会话已连接';
-  $('#context-state').title = '';
-  $('#context-state').classList.add('connected');
-  $('#context-hint').textContent = 'Catalog 服务暂时不可用；登录会话已保留，请稍后重试。';
-  $('#session-button').textContent = '账户与组织';
-  $('#clear-session').hidden = false;
-  notice.hidden = true;
-}
-
-function renderSummary(v = {}) {
-  summary.replaceChildren(...[['已购服务', v.subscriptions ?? '—', 2], ['本周期用量', v.usage ?? '—', 2], ['已发布商品', v.products ?? '—', 1], ['供应商收入', v.earnings ?? '—', 1]].map(([l, n, size]) => {
-    const a = document.createElement('article');
-    a.className = 'hex'; a.dataset.hexSize = size;
-    a.innerHTML = `<span>${l}</span><strong>${esc(n)}</strong>`;
-    return a;
-  }));
-  observeHoneycomb(summary);
-}
-
 // Honeycomb engine, shared by User Hub and Catalog. Each .hex in a .hex-comb
 // has a size of 1–3 (data-hex-size, else the comb's data-hex-rhythm) and is
 // centred first-fit on a cell of one pointy-top lattice whose pitch is
@@ -86,7 +54,7 @@ function renderSummary(v = {}) {
 // it overlaps no earlier tile, so mixed sizes interlock at any width.
 const hexAppearanceKey = 're8ch.honeycomb';
 const hexPalette = { accent: 'var(--accent)', teal: '#0f766e', green: '#15803d', amber: '#b45309', rose: '#be123c', violet: '#6d28d9', slate: '#475569' };
-const hexDefaults = { tint: 'accent', palette: 'mono', fill: 0.06, edge: 0.4, field: 0.5, rhythm: 'staggered' };
+const hexDefaults = { tint: 'accent', palette: 'spectrum', fill: 0.06, edge: 0.4, field: 0.5, rhythm: 'staggered' };
 const hexColor = (value) => hexPalette[value] || (/^#[0-9a-f]{6}$/i.test(value || '') ? value : '');
 const hexClamp = (value, min, max, fallback) => Number.isFinite(Number(value)) ? Math.min(max, Math.max(min, Number(value))) : fallback;
 function readHexAppearance() {
@@ -94,7 +62,7 @@ function readHexAppearance() {
   try { saved = JSON.parse(localStorage.getItem(hexAppearanceKey) || '{}') || {}; } catch { saved = {}; }
   return {
     tint: hexColor(saved.tint) ? saved.tint : hexDefaults.tint,
-    palette: saved.palette === 'spectrum' ? 'spectrum' : 'mono',
+    palette: saved.palette === 'mono' ? 'mono' : 'spectrum',
     fill: hexClamp(saved.fill, 0, 0.5, hexDefaults.fill),
     edge: hexClamp(saved.edge, 0.1, 1, hexDefaults.edge),
     field: hexClamp(saved.field, 0, 1, hexDefaults.field),
@@ -266,6 +234,255 @@ function mountHexTuner(t) {
   return { render: () => { if (!panel.hidden) render(); trigger.setAttribute('aria-label', t('蜂窝外观')); trigger.title = t('蜂窝外观'); } };
 }
 
+// Nested honeycomb: every cell is a honeycomb of smaller cells. The tree is laid out
+// once in world units (each child sits on a sub-lattice inside its parent, the parent's
+// own label in the centre cell), then drawn in screen space for the current camera.
+// A cell opens into its children once it is large enough on screen; focusing a cell
+// zooms the camera into it, so navigation is zoom.
+function createNest(stage, root, options = {}) {
+  const S3 = Math.sqrt(3), OPEN = options.open || 60, HOST = options.hostOpen || 170, MIN = 6;
+  const AXES = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
+  const nodes = new Map(), els = new Map();
+  let cam = { x: 0, y: 0, z: 1 }, focus = root, tween = null, queued = 0;
+  const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+  const ring = (k) => { if (!k) return [[0, 0]]; const out = []; let q = -k, r = k; for (const [dq, dr] of AXES) for (let i = 0; i < k; i++) { out.push([q, r]); q += dq; r += dr; } return out; };
+  const at = (q, r) => [S3 * (q + r / 2), 1.5 * r];
+  const START = -2.4;
+  const order = (k) => ring(k).sort((a, b) => { const angle = ([q, r]) => { const [x, y] = at(q, r); return (Math.atan2(y, x) - START + 4 * Math.PI) % (2 * Math.PI); }; return angle(a) - angle(b); });
+
+  function index(n, parent, depth) {
+    n.parent = parent; n.depth = depth; n.kids = n.kids || []; nodes.set(n.id, n);
+    n.kids.forEach((kid) => index(kid, n, depth + 1));
+  }
+
+  // Children fill rings of a sub-lattice around the parent's own label in the centre;
+  // a size-2 child takes a whole flower of 7. The centre is a flower too when that
+  // wastes fewer spots, and the outermost, partly filled ring is spread evenly.
+  function arrange(kids, big, honour) {
+    const wide = (kid) => honour && kid.size === 2;
+    const need = (big ? 7 : 1) + kids.reduce((sum, kid) => sum + (wide(kid) ? 7 : 1), 0);
+    const flower = ([q, r]) => [[q, r], ...AXES.map(([dq, dr]) => [q + dq, r + dr])];
+    for (let rings = big ? 2 : 1; rings < 10; rings++) {
+      if (3 * rings * (rings + 1) + 1 < need) continue;
+      const spots = []; for (let k = 0; k <= rings; k++) spots.push(...order(k).map((s) => [...s, k]));
+      const inside = new Set(spots.map(([q, r]) => q + ',' + r));
+      const used = new Set((big ? flower([0, 0]) : [[0, 0]]).map(([q, r]) => q + ',' + r));
+      const placed = new Map(); let ok = true;
+      for (const kid of kids.filter(wide)) {
+        const spot = spots.find((s) => flower(s).every(([q, r]) => inside.has(q + ',' + r) && !used.has(q + ',' + r)));
+        if (!spot) { ok = false; break; }
+        flower(spot).forEach(([q, r]) => used.add(q + ',' + r)); placed.set(kid, spot);
+      }
+      if (!ok) continue;
+      const small = kids.filter((k) => !wide(k)), open = spots.filter(([q, r]) => !used.has(q + ',' + r));
+      if (open.length < small.length) continue;
+      let take = [];
+      for (let k = 0; k <= rings && take.length < small.length; k++) {
+        const level = open.filter((s) => s[2] === k), left = small.length - take.length;
+        take.push(...(level.length <= left ? level : Array.from({ length: left }, (_, i) => level[Math.floor(i * level.length / left)])));
+      }
+      small.forEach((kid, i) => placed.set(kid, take[i]));
+      return { rings, placed, big, honour, waste: spots.length - need };
+    }
+    return null;
+  }
+  function layout(n) {
+    const kids = n.kids.filter((kid) => !kid.removed);
+    if (!kids.length) return;
+    // Size 2 is honoured only when it costs no extra ring; a cramped parent shrinks everyone else otherwise.
+    const tries = [false, true].flatMap((honour) => [arrange(kids, false, honour), kids.length >= 3 ? arrange(kids, true, honour) : null]).filter(Boolean);
+    const fewest = Math.min(...tries.map((t) => t.rings));
+    const best = tries.filter((t) => t.rings === fewest).sort((a, b) => b.honour - a.honour || a.waste - b.waste)[0];
+    const cell = 0.866 * 0.97 * n.rho / (S3 * best.rings + 0.866);
+    n.cell = (best.big ? 1.78 : 1) * cell * 0.93;
+    for (const [kid, [q, r]] of best.placed) {
+      const [x, y] = at(q, r);
+      kid.x = n.x + x * cell; kid.y = n.y + y * cell; kid.rho = (best.honour && kid.size === 2 ? 1.78 : 1) * cell * 0.93;
+      layout(kid);
+    }
+  }
+
+  const layer = document.createElement('div'); layer.className = 'nest-layer'; stage.append(layer);
+  const hosts = document.createElement('div'); hosts.className = 'nest-hosts'; stage.append(hosts);
+
+  function element(key, n, core) {
+    let el = els.get(key);
+    if (el) return el;
+    const slot = !core && n.slot !== undefined;
+    el = document.createElement(slot ? 'div' : 'button');
+    el.className = 'nest-cell' + (core ? ' nest-core' : '');
+    el.dataset.id = n.id; if (core) el.dataset.core = '';
+    if (!slot) el.type = 'button';
+    el.innerHTML = '<span class="nest-glyph"></span><span class="nest-label"></span><span class="nest-num"></span><span class="nest-sub"></span>';
+    if (slot) {
+      const input = document.createElement('input'); input.id = 'nest-' + n.id; input.autocomplete = 'off'; input.value = n.slot;
+      input.setAttribute('aria-label', n.label); input.addEventListener('input', () => options.onInput?.(n, input.value));
+      el.append(input); el.classList.add('nest-slot');
+    }
+    layer.append(el); els.set(key, el); fill(el, n); options.onCreate?.(el, n);
+    return el;
+  }
+  function fill(el, n) {
+    const part = (name, text) => { const span = el.querySelector('.nest-' + name); span.textContent = text || ''; span.hidden = !text; };
+    if (!n.icon) part('glyph', n.glyph);
+    part('label', n.label); part('num', n.num); part('sub', n.sub);
+    el.classList.toggle('is-attn', !!n.attn); el.classList.toggle('is-chosen', !!n.chosen); el.classList.toggle('is-off', !!n.off); el.classList.toggle('is-swatch', !!n.swatch);
+    if (n.group) el.setAttribute('aria-pressed', !!n.chosen);
+    el.setAttribute('aria-label', [n.label, n.num, n.sub].filter(Boolean).join('，') || n.id);
+  }
+
+  function place(el, sx, sy, R, tint, alpha) {
+    el.hidden = false;
+    const w = S3 * R, h = 2 * R;
+    // Property by property, so a strict style-src CSP (Catalog) still allows it.
+    Object.assign(el.style, { left: `${(sx - w / 2).toFixed(1)}px`, top: `${(sy - h / 2).toFixed(1)}px`, width: `${w.toFixed(1)}px`, height: `${h.toFixed(1)}px`, opacity: alpha.toFixed(3) });
+    el.style.setProperty('--tint', tint); el.style.setProperty('--R', `${R.toFixed(1)}px`);
+    el.dataset.lod = R < 18 ? 0 : R < 34 ? 1 : R < 62 ? 2 : 3;
+    el.tabIndex = R < 34 || alpha < 0.5 ? -1 : 0;
+  }
+
+  function draw() {
+    queued = 0;
+    const W = stage.clientWidth, H = stage.clientHeight, seen = new Set(), shownHosts = new Set();
+    const visit = (n, tint, alpha) => {
+      if (n.removed) return;
+      const R = n.rho * cam.z, sx = (n.x - cam.x) * cam.z + W / 2, sy = (n.y - cam.y) * cam.z + H / 2;
+      if (R < MIN || sx + R < 0 || sx - R > W || sy + R < 0 || sy - R > H) return;
+      tint = n.tint || tint;
+      const open = n.kids.some((k) => !k.removed) ? smooth((R - OPEN) / (OPEN * 0.6)) : 0;
+      const el = element(n.id, n, false); seen.add(n.id);
+      place(el, sx, sy, R, tint, alpha);
+      el.classList.toggle('is-open', open > 0.5); el.classList.toggle('is-focus', n === focus);
+      el.style.setProperty('--open', open.toFixed(3));
+      // Children fade in only once the parent's own label has mostly faded out.
+      const inner = smooth((open - 0.35) / 0.65);
+      if (inner > 0) {
+        const core = element(n.id + '~core', n, true); seen.add(n.id + '~core');
+        place(core, sx, sy, n.cell * cam.z, tint, alpha * inner);
+        n.kids.forEach((kid) => visit(kid, tint, alpha * inner));
+      }
+      if (n.host) {
+        const show = R > HOST ? smooth((R - HOST) / 80) * alpha : 0;
+        el.classList.toggle('is-hosting', show > 0);
+        if (show > 0) {
+          const box = options.hostBox ? options.hostBox(R, W, H) : { w: 1.2 * R, h: 1.3 * R };
+          Object.assign(n.host.style, { left: sx - box.w / 2 + 'px', top: sy - box.h / 2 + 'px', width: box.w + 'px', height: box.h + 'px', opacity: show });
+          n.host.style.setProperty('--tint', tint);
+          if (n.host.parentNode !== hosts) hosts.append(n.host);
+          n.host.hidden = false; shownHosts.add(n.host);
+        }
+      }
+    };
+    visit(root, options.tint || 'var(--accent)', 1);
+    for (const [key, el] of els) if (!seen.has(key)) el.hidden = true;
+    for (const host of hosts.children) if (!shownHosts.has(host)) host.hidden = true;
+    options.onDraw?.(cam);
+  }
+  const request = () => { if (!queued) queued = requestAnimationFrame(draw); };
+
+  function fit(n) {
+    const W = stage.clientWidth, H = stage.clientHeight, pad = options.pad || 64;
+    let R = Math.min(W / S3 - 8, (H - pad) / 2) * 0.98;
+    if (n.host && options.hostRadius) R = options.hostRadius(W, H);
+    return { x: n.x, y: n.y + (options.lift || 0) / (R / n.rho), z: R / n.rho };
+  }
+  function animate(to, ms = 700) {
+    const from = { ...cam }, start = performance.now(), zooming = Math.abs(Math.log(to.z / from.z)) > 0.01;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) ms = 0;
+    cancelAnimationFrame(tween);
+    const step = (now) => {
+      const t = ms ? Math.min(1, (now - start) / ms) : 1, e = 1 - Math.pow(1 - t, 3);
+      const z = Math.exp(Math.log(from.z) + (Math.log(to.z) - Math.log(from.z)) * e);
+      const w = zooming ? (1 / from.z - 1 / z) / (1 / from.z - 1 / to.z) : e;
+      cam = { x: from.x + (to.x - from.x) * w, y: from.y + (to.y - from.y) * w, z };
+      draw();
+      if (t < 1) tween = requestAnimationFrame(step);
+    };
+    tween = requestAnimationFrame(step);
+  }
+  function go(n, glide = true) {
+    if (!n || n.removed) return;
+    focus = n; options.onFocus?.(n);
+    const to = fit(n);
+    if (glide) animate(to); else { cam = to; draw(); }
+  }
+
+  // Pointer: tap focuses, drag pans, wheel and pinch zoom.
+  const pointers = new Map(); let moved = false, pinch = null;
+  stage.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('input, textarea, select, .nest-hosts')) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY }); moved = false;
+    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.z }; }
+  });
+  addEventListener('pointermove', (event) => {
+    const last = pointers.get(event.pointerId); if (!last) return;
+    const dx = event.clientX - last.x, dy = event.clientY - last.y;
+    if (!moved && Math.hypot(dx, dy) < 5 && !pinch) return;
+    moved = true; cancelAnimationFrame(tween); stage.classList.add('is-dragging');
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinch && pointers.size === 2) { const [a, b] = [...pointers.values()]; zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d / cam.z); }
+    else { cam = { ...cam, x: cam.x - dx / cam.z, y: cam.y - dy / cam.z }; request(); }
+  });
+  const release = (event) => { pointers.delete(event.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) stage.classList.remove('is-dragging'); };
+  addEventListener('pointerup', release); addEventListener('pointercancel', release);
+  function zoomAt(mx, my, k) {
+    const rect = stage.getBoundingClientRect(), W = rect.width, H = rect.height, px = mx - rect.left - W / 2, py = my - rect.top - H / 2;
+    const z = Math.max(0.05, Math.min(cam.z * k, 400 / Math.min(...[...nodes.values()].map((n) => n.rho || Infinity))));
+    const wx = cam.x + px / cam.z, wy = cam.y + py / cam.z;
+    cam = { x: wx - px / z, y: wy - py / z, z }; request();
+  }
+  stage.addEventListener('wheel', (event) => { if (event.target.closest('.nest-hosts')) return; event.preventDefault(); cancelAnimationFrame(tween); zoomAt(event.clientX, event.clientY, Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015))); }, { passive: false });
+  layer.addEventListener('click', (event) => {
+    if (moved) return;
+    const el = event.target.closest('.nest-cell'); if (!el || el.classList.contains('nest-slot')) return;
+    const n = nodes.get(el.dataset.id);
+    if (n === focus) return options.onCore?.(n) === false ? undefined : go(n.parent || root);
+    if (n.kids.some((k) => !k.removed) || n.host) return go(n);
+    if (options.onLeaf?.(n) !== false) go(n.parent || root);
+  });
+  addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || stage.closest('.hidden, [hidden]') || event.target.closest?.('.nest-hosts input, .nest-hosts textarea, dialog')) return;
+    if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
+    go(focus.parent || root);
+  });
+  new ResizeObserver(() => go(focus, false)).observe(stage);
+
+  function relayout(n = root) { index(n, n.parent, n.depth || 0); layout(n); request(); }
+  index(root, null, 0); root.x = 0; root.y = 0; root.rho = 1000; layout(root);
+  return {
+    nodes, go, relayout, refresh: (n) => { const el = els.get(n.id), core = els.get(n.id + '~core'); if (el) fill(el, n); if (core) fill(core, n); request(); },
+    get focus() { return focus; }, redraw: request, element: (n) => els.get(n.id),
+    refreshAll: () => { for (const [key, el] of els) { const n = nodes.get(key.replace(/~core$/, '')); if (n) fill(el, n); } request(); },
+  };
+}
+
+// The page is one nested honeycomb: Catalog is the outer cell, the six views are its
+// cells, and each view holds its services or records as smaller cells, down to facts.
+let context = null, unavailable = false;
+const viewIds = Object.keys(views);
+const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
+const viewIcons = { market: 'store', consumption: 'receipt', products: 'package', earnings: 'coins', resources: 'server', api: 'code' };
+const tree = { id: 'catalog', glyph: 'R8', label: 'RE8CH Catalog', kids: viewIds.map(id => ({ id, view: id, label: views[id][0], sub: views[id][2], icon: viewIcons[id], kids: [] })) };
+const trail = $('#trail');
+
+function setContext(ctx) {
+  context = ctx; unavailable = false;
+  const role = ctx?.memberships?.find(m => m.tenantRef === ctx.activeTenantRef)?.role;
+  tree.label = ctx ? ctx.activeTenantRef : 'RE8CH Catalog';
+  tree.sub = ctx ? `角色：${role || '成员'} · 点中心前往 User Hub 切换组织` : '访客预览 · 点中心通过 User Hub 登录';
+  hive?.refresh(tree);
+}
+
+function setContextUnavailable() {
+  unavailable = true;
+  tree.label = '会话已连接';
+  tree.sub = 'Catalog 服务暂时不可用；登录会话已保留，请稍后重试。';
+  hive?.refresh(tree);
+}
+
+const fact = (id, label, sub, extra = {}) => ({ id, label, sub, ...extra });
+const login = id => fact(id, '连接会话', '通过 User Hub 登录后读取当前组织的数据', { act: startLogin, attn: true });
+
 function serviceView(s) {
   return {
     name: s.name || s.serviceRef || '未命名服务', kind: s.kind || s.serviceKind || '服务', description: s.description || '暂无说明',
@@ -273,102 +490,75 @@ function serviceView(s) {
   };
 }
 
-function detail(s, locked) {
-  const panel = document.createElement('article');
-  panel.className = 'detail-panel';
-  panel.innerHTML = `<div class="detail-top"><span class="detail-mark">${esc(initials(s.name))}</span><div><h3>${esc(s.name)}</h3><span class="status ${s.purchasable ? 'ok' : ''}">${s.purchasable ? '可购买' : '预览'}</span></div></div>
-<p>${esc(s.description)}</p>
-<dl class="facts"><dt>类型</dt><dd>${esc(s.kind)}</dd>${s.ref ? `<dt>服务编号</dt><dd><code>${esc(s.ref)}</code></dd>` : ''}<dt>计量</dt><dd><code>${esc(s.meter)}</code></dd><dt>价格</dt><dd>${esc(s.price || (locked ? '连接会话后查看' : '尚未发布价格'))}</dd></dl>
-${locked ? '<div class="button-row"><button class="primary" type="button" data-connect>连接会话查看价格</button></div>' : ''}`;
-  panel.querySelector('[data-connect]')?.addEventListener('click', startLogin);
-  return panel;
-}
-
-// Services render as a honeycomb that selects one item, with its details beside it.
-function renderServices(items, { title, hint, locked = false } = {}) {
-  const list = items.map(serviceView);
-  const card = document.createElement('section');
-  card.className = 'glass section-card';
-  card.innerHTML = `<h2>${esc(title)}</h2><p class="muted">${esc(hint)}</p>`;
-  if (!list.length) { card.append($('#empty-template').content.cloneNode(true)); content.replaceChildren(card); return; }
-  const layout = document.createElement('div'), comb = document.createElement('div'), slot = document.createElement('div');
-  layout.className = 'service-layout'; comb.className = 'hex-comb';
-  comb.dataset.hexRhythm = '2,1,1,1,1,2,1'; comb.dataset.hexAlign = 'center';
-  const select = i => {
-    comb.querySelectorAll('.hex').forEach((h, j) => h.setAttribute('aria-pressed', String(i === j)));
-    slot.replaceChildren(detail(list[i], locked));
-  };
-  list.forEach((s, i) => {
-    const b = document.createElement('button');
-    b.type = 'button'; b.className = 'hex'; b.setAttribute('aria-pressed', 'false');
-    b.dataset.hexKey = s.ref || s.name;
-    b.innerHTML = `<span class="hex-mark" aria-hidden="true">${esc(initials(s.name))}</span><span class="hex-name">${esc(s.name)}</span><span class="hex-desc">${esc(s.description)}</span><span class="status ${s.purchasable ? 'ok' : ''}">${s.purchasable ? '可购买' : '预览'}</span>`;
-    b.onclick = () => select(i);
-    comb.append(b);
+// A service opens into its facts; the first one of a view is drawn larger.
+function serviceCells(view, items, locked) {
+  return items.map(serviceView).map((s, i) => {
+    const id = `${view}-${i}`;
+    return { id, glyph: initials(s.name), label: s.name, sub: s.kind, size: i ? 1 : 2, chosen: s.purchasable, kids: [
+      fact(`${id}-about`, '说明', s.description, { size: 2 }),
+      fact(`${id}-kind`, '类型', s.kind),
+      fact(`${id}-meter`, '计量', s.meter),
+      fact(`${id}-price`, '价格', s.price || (locked ? '连接会话后查看' : '尚未发布价格')),
+      fact(`${id}-state`, s.purchasable ? '可购买' : '预览', s.purchasable ? '当前组织可下单' : '仅展示', { chosen: s.purchasable }),
+      ...(s.ref ? [fact(`${id}-ref`, '服务编号', s.ref)] : []),
+      ...(locked ? [login(`${id}-login`)] : []),
+    ] };
   });
-  layout.append(comb, slot); card.append(layout);
-  if (locked) card.insertAdjacentHTML('beforeend', '<p class="footnote">预览数据仅展示产品形态，不是真实账单记录。</p>');
-  content.replaceChildren(card);
-  observeHoneycomb(comb);
-  select(0);
 }
 
-function renderPreview() {
-  renderServices(preview, { title: '示例服务', hint: '点选一个服务，旁边显示计量方式与说明。', locked: true });
-  renderSummary();
-}
-
-function renderApi() {
-  const card = document.createElement('section');
-  card.className = 'glass section-card';
-  card.innerHTML = `<h2>Catalog BFF</h2><p class="muted"><code>${API}</code> · Bearer session issued by RE8CH Identity</p><div class="rows api-rows">${endpoints.map(([m, p, d]) => `<article><span class="method">${m}</span><code>${esc(p)}</code><p>${d}</p></article>`).join('')}</div>`;
-  content.replaceChildren(card);
-}
-
-function renderRecords(data, title) {
+function recordCells(view, data, title) {
   const rows = data.items || data.subscriptions || data.ratings || data.allocations || [];
-  const card = document.createElement('section');
-  card.className = 'glass section-card';
-  card.innerHTML = `<h2>${esc(title)}</h2><p class="muted">${rows.length ? `共 ${rows.length} 条记录` : '暂无记录'}</p>`;
-  if (!rows.length) { card.append($('#empty-template').content.cloneNode(true)); content.replaceChildren(card); return; }
-  const list = document.createElement('div');
-  list.className = 'rows';
-  list.innerHTML = rows.map(r => `<article><div><span class="kind">${esc(r.serviceRef && r.name ? r.serviceRef : title)}</span><h3>${esc(r.name || r.serviceRef || r.id || '记录')}</h3></div><span class="pill">${esc(r.status || r.lifecycle || r.amount || 'active')}</span></article>`).join('');
-  card.append(list);
-  content.replaceChildren(card);
+  return rows.map((r, i) => ({ id: `${view}-${i}`, glyph: initials(r.name || r.serviceRef || title), label: r.name || r.serviceRef || r.id || '记录', sub: String(r.status || r.lifecycle || r.amount || 'active') }));
 }
 
-function renderError(message) {
-  content.innerHTML = `<div class="empty error"><h2>暂时无法读取</h2><p>${esc(message)}</p></div>`;
+const apiCells = () => [
+  fact('api-base', 'Catalog BFF', API, { size: 2 }),
+  ...endpoints.map(([method, path, description], i) => fact(`api-${i}`, path, description, { glyph: method, method: true })),
+  ...(token() ? [fact('api-clear', '清除会话', '退出 Catalog，不影响 User Hub', { act: () => { sessionStorage.removeItem(KEY); setContext(null); loadAll(); } })] : []),
+];
+
+function fill(view, kids, sub) {
+  const node = hive.nodes.get(view);
+  node.kids = kids.length ? kids : [fact(`${view}-empty`, '尚无数据', '该组织还没有此类记录。', { off: true })];
+  node.sub = sub ?? views[view][2];
+  hive.relayout(); hive.refresh(node);
 }
 
-async function load(view = current) {
-  current = view;
-  const [title, path, subtitle] = views[view];
-  $('#view-title').textContent = title;
-  $('#view-subtitle').textContent = subtitle;
-  document.querySelectorAll('.nav-item').forEach(i => { const on = i.dataset.view === view; i.classList.toggle('active', on); on ? i.setAttribute('aria-current', 'page') : i.removeAttribute('aria-current'); });
-  if (view === 'api') return renderApi();
-  if (!token()) return renderPreview();
-  content.innerHTML = '<div class="loader">正在读取组织数据…</div>';
+async function load(view) {
+  const [title, path] = views[view];
+  if (view === 'api') return fill(view, apiCells());
+  if (!token()) {
+    if (view === 'market' || view === 'products' || view === 'resources') return fill(view, serviceCells(view, preview, true), '示例服务，仅展示产品形态');
+    return fill(view, [login(`${view}-login`)], '登录后查看');
+  }
+  hive.nodes.get(view).sub = '正在读取组织数据…'; hive.refresh(hive.nodes.get(view));
   try {
     const d = await request(path);
-    if (current !== view) return;
-    if (view === 'market') renderServices(d.items || [], { title: '可购买的服务', hint: '点选一个服务，旁边显示计量方式与价格。' });
-    else if (view === 'products') renderServices(d.items || [], { title: '组织商品', hint: '本组织签发的商品；价格版本发布后不可修改。' });
+    if (view === 'market' || view === 'products') fill(view, serviceCells(view, d.items || []));
     else if (view === 'resources') {
       const items = (d.items || []).map(r => ({ ...r, serviceRef: r.id || r.resourceRef, description: r.description || '由 Bifurcate 按当前 User Hub 组织隔离。', meter: r.meter || 'provider-defined' }));
       const fallback = (d.providers || []).map(p => ({ name: providers[p]?.[0] || p, kind: providers[p]?.[1] || '外援资源', description: '组织拥有的外援资源入口，凭据保留在提供方。', meter: 'provider-defined', serviceRef: p }));
-      renderServices(items.length ? items : fallback, { title: items.length ? '当前组织资源' : '资源提供方', hint: '组织由 User Hub 验证，资源由 Bifurcate 按租户隔离。' });
+      fill(view, serviceCells(view, items.length ? items : fallback), items.length ? '当前组织资源' : '资源提供方');
     }
-    else renderRecords(d, title);
+    else { const cells = recordCells(view, d, title); fill(view, cells, cells.length ? `共 ${cells.length} 条记录` : '暂无记录'); }
   } catch (e) {
-    if (sessionRejected(e)) { sessionStorage.removeItem(KEY); setContext(null); renderPreview(); } else renderError(e.message);
+    if (sessionRejected(e)) { sessionStorage.removeItem(KEY); setContext(null); loadAll(); }
+    else fill(view, [fact(`${view}-error`, '暂时无法读取', e.message, { attn: true, size: 2 })], '暂时无法读取');
   }
+}
+const loadAll = () => Promise.all(viewIds.map(load));
+
+function retint() {
+  for (const node of tree.kids) node.tint = hexAppearance.palette === 'spectrum' ? viewHues[node.id] : 'var(--hex-tint)';
+  hive?.refreshAll();
+}
+
+function showTrail(n) {
+  const path = []; for (let c = n; c; c = c.parent) path.unshift(c.label);
+  trail.replaceChildren(...path.flatMap((text, i) => { const item = document.createElement('span'); item.textContent = text; return i ? [Object.assign(document.createElement('i'), { textContent: '›' }), item] : [item]; }));
 }
 
 async function boot() {
-  renderSummary();
   await finishLogin();
   if (token()) {
     try {
@@ -379,12 +569,11 @@ async function boot() {
         setContext(null);
       } else {
         setContextUnavailable();
-        renderError(e.message);
-        return;
+        return fill('api', apiCells());
       }
     }
   } else setContext(null);
-  load();
+  await loadAll();
 }
 
 const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -415,11 +604,17 @@ async function finishLogin() {
   if (!response.ok || !session.access_token) throw Error(session.error_description || 'User Hub 登录失败');
   sessionStorage.setItem(KEY, session.access_token);
 }
-document.querySelectorAll('[data-icon]').forEach(i => { i.outerHTML = icon(i.dataset.icon); });
-document.querySelectorAll('.nav-item').forEach(b => b.onclick = () => load(b.dataset.view));
-$('#session-button').onclick = startLogin;
-$('#notice-connect').onclick = startLogin;
-$('#clear-session').onclick = () => { sessionStorage.removeItem(KEY); setContext(null); load(); };
+hive = createNest($('#hive'), tree, {
+  tint: 'var(--hex-tint)', lift: 6, pad: 72,
+  onCreate(cell, n) { cell.classList.toggle('is-method', !!n.method); if (n.icon) { const glyph = cell.querySelector('.nest-glyph'); glyph.innerHTML = icon(n.icon); glyph.hidden = false; } },
+  onFocus: showTrail,
+  onLeaf(n) { if (n.act) n.act(); else hive.go(n); return false; },
+  onCore(n) { if (n === tree) { startLogin(); return false; } },
+});
 applyHexAppearance();
 mountHexTuner(text => text);
-boot().catch(e => { setContext(null); renderError(e.message); });
+retint();
+new MutationObserver(retint).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+setContext(null);
+hive.go(tree, false);
+boot().catch(e => { setContext(null); tree.sub = e.message; hive.refresh(tree); });

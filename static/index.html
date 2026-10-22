@@ -10,40 +10,8 @@
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<div class="app-shell">
-<aside class="sidebar" aria-label="Catalog 导航">
-<a class="sidebar-brand" href="https://re8ch.com"><span class="brand-mark" aria-hidden="true">R8</span><span class="sidebar-identity"><strong>RE8CH Catalog</strong><span>产品、价格与消费</span></span></a>
-<div class="org-context">
-<span class="org-context-label">当前组织</span>
-<div class="org-context-row"><span id="context-state" class="context-state">访客预览</span><button id="session-button" class="small-button" type="button">登录</button></div>
-<p id="context-hint" class="org-context-hint">通过 User Hub 登录后读取当前组织的数据。</p>
-</div>
-<nav class="side-nav" aria-label="页面区域">
-<p class="nav-group">市场</p>
-<button class="nav-item active" type="button" data-view="market" aria-current="page"><i data-icon="store"></i>服务市场</button>
-<p class="nav-group">我的组织</p>
-<button class="nav-item" type="button" data-view="consumption"><i data-icon="receipt"></i>我的消费</button>
-<button class="nav-item" type="button" data-view="products"><i data-icon="package"></i>我的产品</button>
-<button class="nav-item" type="button" data-view="earnings"><i data-icon="coins"></i>供应商收入</button>
-<p class="nav-group">资源</p>
-<button class="nav-item" type="button" data-view="resources"><i data-icon="server"></i>外援资源</button>
-<p class="nav-group">开发者</p>
-<button class="nav-item" type="button" data-view="api"><i data-icon="code"></i>API 契约</button>
-</nav>
-<div class="sidebar-bottom"><a class="text-button" href="https://auth.re8ch.com"><i data-icon="user"></i>前往 User Hub</a><button id="clear-session" class="text-button danger" type="button" hidden><i data-icon="logout"></i>清除会话</button></div>
-</aside>
-<main>
-<header class="page-heading"><div><h1 id="view-title">服务市场</h1><p id="view-subtitle">浏览组织可购买的服务，查看计量与价格。</p></div></header>
-<section id="notice" class="glass notice" aria-live="polite">
-<span class="notice-icon" aria-hidden="true"><i data-icon="shield"></i></span>
-<div><h2>预览模式</h2><p class="muted">查看产品形态与 API；通过 User Hub 登录后读取当前组织的真实数据。</p></div>
-<button id="notice-connect" class="primary" type="button">通过 User Hub 登录</button>
-</section>
-<section id="summary" class="summary hex-comb" aria-label="组织概况"></section>
-<section id="content" class="content" aria-live="polite"></section>
-</main>
-</div>
-<template id="empty-template"><div class="empty"><h2>尚无数据</h2><p>该组织还没有此类记录。</p></div></template>
+<main class="hive-stage" id="hive" aria-label="RE8CH Catalog"></main>
+<p class="hive-trail" id="trail" aria-live="polite"></p>
 <script src="/app.js" defer></script>
 </body>
 </html>
