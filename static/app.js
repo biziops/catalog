@@ -32,7 +32,6 @@ const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">$
 const $ = s => document.querySelector(s), token = () => sessionStorage.getItem(KEY) || '';
 const esc = v => { const d = document.createElement('div'); d.textContent = String(v ?? ''); return d.innerHTML; };
 const initials = name => { const words = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/); return (words.length > 1 ? words.map(w => [...w][0]).join('') : [...words[0]].slice(0, 2).join('')).slice(0, 2).toUpperCase() || '?'; };
-let hive = null;
 
 async function request(path) {
   if (!token()) throw Error('AUTH_REQUIRED');
@@ -234,254 +233,147 @@ function mountHexTuner(t) {
   return { render: () => { if (!panel.hidden) render(); trigger.setAttribute('aria-label', t('蜂窝外观')); trigger.title = t('蜂窝外观'); } };
 }
 
-// Nested honeycomb: every cell is a honeycomb of smaller cells. The tree is laid out
-// once in world units (each child sits on a sub-lattice inside its parent, the parent's
-// own label in the centre cell), then drawn in screen space for the current camera.
-// A cell opens into its children once it is large enough on screen; focusing a cell
-// zooms the camera into it, so navigation is zoom.
-function createNest(stage, root, options = {}) {
-  const S3 = Math.sqrt(3), OPEN = options.open || 60, HOST = options.hostOpen || 170, MIN = 6;
-  const AXES = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
-  const nodes = new Map(), els = new Map();
-  let cam = { x: 0, y: 0, z: 1 }, focus = root, tween = null, queued = 0;
-  const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
-  const ring = (k) => { if (!k) return [[0, 0]]; const out = []; let q = -k, r = k; for (const [dq, dr] of AXES) for (let i = 0; i < k; i++) { out.push([q, r]); q += dq; r += dr; } return out; };
-  const at = (q, r) => [S3 * (q + r / 2), 1.5 * r];
-  const START = -2.4;
-  const order = (k) => ring(k).sort((a, b) => { const angle = ([q, r]) => { const [x, y] = at(q, r); return (Math.atan2(y, x) - START + 4 * Math.PI) % (2 * Math.PI); }; return angle(a) - angle(b); });
+// Field: the whole page is one honeycomb lattice in document coordinates, drawn
+// faintly behind everything. Each content block claims a patch of cells (rows r0…,
+// columns c0…) and sits in the rectangle that patch covers completely; the patch is
+// drawn merged, one region with a single outline. Blocks are packed in reading
+// order onto a skyline, one empty row and column apart, so content never floats
+// off the grid. Styles go through CSSOM only, so a strict style-src CSP holds.
+function createField(container, collect, options = {}) {
+  const NS = 'http://www.w3.org/2000/svg', S3 = Math.sqrt(3);
+  const make = (tag, className) => { const node = document.createElementNS(NS, tag); if (className) node.classList.add(className); return node; };
+  const svg = make('svg', 'field-lattice'), pattern = make('pattern'), tile = make('path', 'field-grid'), grid = make('rect'), regions = make('g');
+  svg.setAttribute('aria-hidden', 'true');
+  pattern.id = 'field-cells'; pattern.setAttribute('patternUnits', 'userSpaceOnUse'); pattern.append(tile);
+  grid.setAttribute('fill', 'url(#field-cells)'); grid.setAttribute('width', '100%'); grid.setAttribute('height', '100%');
+  const defs = make('defs'); defs.append(pattern);
+  svg.append(defs, grid, regions); document.body.prepend(svg);
+  let queued = 0, tileKey = '';
+  // Pointy-top corners, clockwise from the top; edge i runs from corner i to i + 1.
+  const corners = (cx, cy, r) => [90, 30, -30, -90, -150, 150].map((a) => [cx + r * Math.cos(a * Math.PI / 180), cy - r * Math.sin(a * Math.PI / 180)]);
+  const ring = (points) => `M${points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}Z`;
+  // The neighbour across edge i (NE, E, SE, SW, W, NW); odd rows sit half a cell right.
+  const across = (c, row, i) => { const o = row & 1; return [[c + o, row - 1], [c + 1, row], [c + o, row + 1], [c - 1 + o, row + 1], [c - 1, row], [c - 1 + o, row - 1]][i]; };
+  const visible = (block) => block.isConnected && block.offsetParent !== null;
 
-  function index(n, parent, depth) {
-    n.parent = parent; n.depth = depth; n.kids = n.kids || []; nodes.set(n.id, n);
-    n.kids.forEach((kid) => index(kid, n, depth + 1));
+  function spanOf(block, columns, w) {
+    const narrow = columns < (options.narrow || 22);
+    // "wide|narrow" picks a span per viewport; "pair" is half the row on any width.
+    const [wide, slim = wide] = (block.dataset.span || options.span || 'full').split('|'), span = narrow ? slim : wide;
+    if (span === 'pair') return Math.floor((columns - 1) / 2);
+    if (span.endsWith('px')) return Math.min(columns, Math.ceil((parseFloat(span) + w / 2) / w));
+    if (span === 'half') return narrow ? columns : Math.floor((columns - 1) / 2);
+    if (span === 'third') return narrow ? columns : Math.floor((columns - 2) / 3);
+    if (span === 'full') return columns;
+    return Math.max(2, Math.min(columns, Number(span) || columns));
   }
 
-  // Children fill rings of a sub-lattice around the parent's own label in the centre;
-  // a size-2 child takes a whole flower of 7. The centre is a flower too when that
-  // wastes fewer spots, and the outermost, partly filled ring is spread evenly.
-  function arrange(kids, big, honour) {
-    const wide = (kid) => honour && kid.size === 2;
-    const need = (big ? 7 : 1) + kids.reduce((sum, kid) => sum + (wide(kid) ? 7 : 1), 0);
-    const flower = ([q, r]) => [[q, r], ...AXES.map(([dq, dr]) => [q + dq, r + dr])];
-    for (let rings = big ? 2 : 1; rings < 10; rings++) {
-      if (3 * rings * (rings + 1) + 1 < need) continue;
-      const spots = []; for (let k = 0; k <= rings; k++) spots.push(...order(k).map((s) => [...s, k]));
-      const inside = new Set(spots.map(([q, r]) => q + ',' + r));
-      const used = new Set((big ? flower([0, 0]) : [[0, 0]]).map(([q, r]) => q + ',' + r));
-      const placed = new Map(); let ok = true;
-      for (const kid of kids.filter(wide)) {
-        const spot = spots.find((s) => flower(s).every(([q, r]) => inside.has(q + ',' + r) && !used.has(q + ',' + r)));
-        if (!spot) { ok = false; break; }
-        flower(spot).forEach(([q, r]) => used.add(q + ',' + r)); placed.set(kid, spot);
-      }
-      if (!ok) continue;
-      const small = kids.filter((k) => !wide(k)), open = spots.filter(([q, r]) => !used.has(q + ',' + r));
-      if (open.length < small.length) continue;
-      let take = [];
-      for (let k = 0; k <= rings && take.length < small.length; k++) {
-        const level = open.filter((s) => s[2] === k), left = small.length - take.length;
-        take.push(...(level.length <= left ? level : Array.from({ length: left }, (_, i) => level[Math.floor(i * level.length / left)])));
-      }
-      small.forEach((kid, i) => placed.set(kid, take[i]));
-      return { rings, placed, big, honour, waste: spots.length - need };
-    }
-    return null;
-  }
-  function layout(n) {
-    const kids = n.kids.filter((kid) => !kid.removed);
-    if (!kids.length) return;
-    // Size 2 is honoured only when it costs no extra ring; a cramped parent shrinks everyone else otherwise.
-    const tries = [false, true].flatMap((honour) => [arrange(kids, false, honour), kids.length >= 3 ? arrange(kids, true, honour) : null]).filter(Boolean);
-    const fewest = Math.min(...tries.map((t) => t.rings));
-    const best = tries.filter((t) => t.rings === fewest).sort((a, b) => b.honour - a.honour || a.waste - b.waste)[0];
-    const cell = 0.866 * 0.97 * n.rho / (S3 * best.rings + 0.866);
-    n.cell = (best.big ? 1.78 : 1) * cell * 0.93;
-    for (const [kid, [q, r]] of best.placed) {
-      const [x, y] = at(q, r);
-      kid.x = n.x + x * cell; kid.y = n.y + y * cell; kid.rho = (best.honour && kid.size === 2 ? 1.78 : 1) * cell * 0.93;
-      layout(kid);
-    }
-  }
-
-  const layer = document.createElement('div'); layer.className = 'nest-layer'; stage.append(layer);
-  const hosts = document.createElement('div'); hosts.className = 'nest-hosts'; stage.append(hosts);
-
-  function element(key, n, core) {
-    let el = els.get(key);
-    if (el) return el;
-    const slot = !core && n.slot !== undefined;
-    el = document.createElement(slot ? 'div' : 'button');
-    el.className = 'nest-cell' + (core ? ' nest-core' : '');
-    el.dataset.id = n.id; if (core) el.dataset.core = '';
-    if (!slot) el.type = 'button';
-    el.innerHTML = '<span class="nest-glyph"></span><span class="nest-label"></span><span class="nest-num"></span><span class="nest-sub"></span>';
-    if (slot) {
-      const input = document.createElement('input'); input.id = 'nest-' + n.id; input.autocomplete = 'off'; input.value = n.slot;
-      input.setAttribute('aria-label', n.label); input.addEventListener('input', () => options.onInput?.(n, input.value));
-      el.append(input); el.classList.add('nest-slot');
-    }
-    layer.append(el); els.set(key, el); fill(el, n); options.onCreate?.(el, n);
-    return el;
-  }
-  function fill(el, n) {
-    const part = (name, text) => { const span = el.querySelector('.nest-' + name); span.textContent = text || ''; span.hidden = !text; };
-    if (!n.icon) part('glyph', n.glyph);
-    part('label', n.label); part('num', n.num); part('sub', n.sub);
-    el.classList.toggle('is-attn', !!n.attn); el.classList.toggle('is-chosen', !!n.chosen); el.classList.toggle('is-off', !!n.off); el.classList.toggle('is-swatch', !!n.swatch);
-    if (n.group) el.setAttribute('aria-pressed', !!n.chosen);
-    el.setAttribute('aria-label', [n.label, n.num, n.sub].filter(Boolean).join('，') || n.id);
-  }
-
-  function place(el, sx, sy, R, tint, alpha) {
-    el.hidden = false;
-    const w = S3 * R, h = 2 * R;
-    // Property by property, so a strict style-src CSP (Catalog) still allows it.
-    Object.assign(el.style, { left: `${(sx - w / 2).toFixed(1)}px`, top: `${(sy - h / 2).toFixed(1)}px`, width: `${w.toFixed(1)}px`, height: `${h.toFixed(1)}px`, opacity: alpha.toFixed(3) });
-    el.style.setProperty('--tint', tint); el.style.setProperty('--R', `${R.toFixed(1)}px`);
-    el.dataset.lod = R < 18 ? 0 : R < 34 ? 1 : R < 62 ? 2 : 3;
-    el.tabIndex = R < 34 || alpha < 0.5 ? -1 : 0;
-  }
-
-  function draw() {
+  function layout() {
     queued = 0;
-    const W = stage.clientWidth, H = stage.clientHeight, seen = new Set(), shownHosts = new Set();
-    const visit = (n, tint, alpha) => {
-      if (n.removed) return;
-      const R = n.rho * cam.z, sx = (n.x - cam.x) * cam.z + W / 2, sy = (n.y - cam.y) * cam.z + H / 2;
-      if (R < MIN || sx + R < 0 || sx - R > W || sy + R < 0 || sy - R > H) return;
-      tint = n.tint || tint;
-      const open = n.kids.some((k) => !k.removed) ? smooth((R - OPEN) / (OPEN * 0.6)) : 0;
-      const el = element(n.id, n, false); seen.add(n.id);
-      place(el, sx, sy, R, tint, alpha);
-      el.classList.toggle('is-open', open > 0.5); el.classList.toggle('is-focus', n === focus);
-      el.style.setProperty('--open', open.toFixed(3));
-      // Children fade in only once the parent's own label has mostly faded out.
-      const inner = smooth((open - 0.35) / 0.65);
-      if (inner > 0) {
-        const core = element(n.id + '~core', n, true); seen.add(n.id + '~core');
-        place(core, sx, sy, n.cell * cam.z, tint, alpha * inner);
-        n.kids.forEach((kid) => visit(kid, tint, alpha * inner));
+    const r = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--field-r')) || 18;
+    const w = S3 * r, row = 1.5 * r, docW = document.documentElement.clientWidth;
+    const blocks = collect().filter(visible);
+    const box = container.getBoundingClientRect(), ox = box.left + scrollX, oy = box.top + scrollY;
+    const width = Math.min(docW - 32, options.max || 1200), left = (docW - width) / 2;
+    const colA = Math.ceil((left - w / 2) / w), columns = Math.max(4, Math.floor((left + width) / w) - colA);
+    const rowA = Math.ceil((oy + (options.top ?? r) - r / 2) / row);
+    // Widths first, then every height in one reflow.
+    const plan = blocks.map((block) => {
+      const span = spanOf(block, columns, w);
+      block.classList.add('field-block');
+      Object.assign(block.style, { position: 'absolute', width: `${span * w - w / 2}px`, minHeight: '' });
+      return { block, span };
+    });
+    for (const item of plan) item.rows = Math.max(2, Math.ceil((item.block.offsetHeight - r) / row) + 1);
+    const skyline = new Array(columns + 1).fill(rowA);
+    let floor = rowA, bottom = oy;
+    const shapes = [];
+    for (const item of plan) {
+      const need = Math.min(columns + 1, item.span + 1);
+      let best = null;
+      const starts = item.block.dataset.align === 'center' ? [Math.floor((columns - item.span) / 2)] : Array.from({ length: columns + 2 - need }, (_, s) => s);
+      for (const s of starts) {
+        const at = Math.max(floor, ...skyline.slice(s, s + need));
+        if (!best || at < best.at) best = { s, at };
       }
-      if (n.host) {
-        const show = R > HOST ? smooth((R - HOST) / 80) * alpha : 0;
-        el.classList.toggle('is-hosting', show > 0);
-        if (show > 0) {
-          const box = options.hostBox ? options.hostBox(R, W, H) : { w: 1.2 * R, h: 1.3 * R };
-          Object.assign(n.host.style, { left: sx - box.w / 2 + 'px', top: sy - box.h / 2 + 'px', width: box.w + 'px', height: box.h + 'px', opacity: show });
-          n.host.style.setProperty('--tint', tint);
-          if (n.host.parentNode !== hosts) hosts.append(n.host);
-          n.host.hidden = false; shownHosts.add(n.host);
-        }
+      const c0 = colA + best.s, r0 = best.at, k = item.rows;
+      for (let c = best.s; c < best.s + need; c++) skyline[c] = r0 + k + 1;
+      floor = r0;
+      const x0 = c0 * w + w / 2, y0 = r0 * row + r / 2, y1 = (r0 + k - 1) * row + 1.5 * r;
+      Object.assign(item.block.style, { left: `${x0 - ox}px`, top: `${y0 - oy}px`, minHeight: `${y1 - y0}px` });
+      bottom = Math.max(bottom, y1 + r);
+      shapes.push({ block: item.block, c0, r0, k, span: item.span });
+    }
+    container.style.height = `${Math.max(0, bottom - oy + (options.bottom ?? 0))}px`;
+    draw(r, w, row, shapes);
+  }
+
+  function draw(r, w, row, shapes) {
+    // Measure the document without the lattice itself holding it open.
+    svg.style.height = '0px';
+    const docW = document.documentElement.clientWidth, docH = document.documentElement.scrollHeight;
+    Object.assign(svg.style, { width: `${docW}px`, height: `${docH}px` });
+    const centre = (c, rr) => [c * w + (rr & 1) * w / 2 + w / 2, rr * row + r];
+    if (tileKey !== `${r}`) {
+      // One tile is two rows of the lattice; the pattern repeats it from the page origin.
+      tileKey = `${r}`;
+      pattern.setAttribute('width', w); pattern.setAttribute('height', 2 * row);
+      tile.setAttribute('d', [[0, 0], [0, 2], [0, 1], [-1, 1], [0, -1], [-1, -1]].map(([c, rr]) => ring(corners(...centre(c, rr), r))).join(''));
+    }
+    regions.replaceChildren(...shapes.map(({ block, c0, r0, k, span }) => {
+      const inside = (c, rr) => rr >= r0 && rr < r0 + k && c >= c0 && c < c0 + span;
+      let fill = '', edge = '';
+      for (let rr = r0; rr < r0 + k; rr++) for (let c = c0; c < c0 + span; c++) {
+        const points = corners(...centre(c, rr), r);
+        fill += ring(corners(...centre(c, rr), r + 0.5));
+        points.forEach(([ax, ay], i) => {
+          if (inside(...across(c, rr, i))) return;
+          const [bx, by] = points[(i + 1) % 6];
+          edge += `M${ax.toFixed(1)} ${ay.toFixed(1)}L${bx.toFixed(1)} ${by.toFixed(1)}`;
+        });
       }
-    };
-    visit(root, options.tint || 'var(--accent)', 1);
-    for (const [key, el] of els) if (!seen.has(key)) el.hidden = true;
-    for (const host of hosts.children) if (!shownHosts.has(host)) host.hidden = true;
-    options.onDraw?.(cam);
-  }
-  const request = () => { if (!queued) queued = requestAnimationFrame(draw); };
-
-  function fit(n) {
-    const W = stage.clientWidth, H = stage.clientHeight, pad = options.pad || 64;
-    let R = Math.min(W / S3 - 8, (H - pad) / 2) * 0.98;
-    if (n.host && options.hostRadius) R = options.hostRadius(W, H);
-    return { x: n.x, y: n.y + (options.lift || 0) / (R / n.rho), z: R / n.rho };
-  }
-  function animate(to, ms = 700) {
-    const from = { ...cam }, start = performance.now(), zooming = Math.abs(Math.log(to.z / from.z)) > 0.01;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) ms = 0;
-    cancelAnimationFrame(tween);
-    const step = (now) => {
-      const t = ms ? Math.min(1, (now - start) / ms) : 1, e = 1 - Math.pow(1 - t, 3);
-      const z = Math.exp(Math.log(from.z) + (Math.log(to.z) - Math.log(from.z)) * e);
-      const w = zooming ? (1 / from.z - 1 / z) / (1 / from.z - 1 / to.z) : e;
-      cam = { x: from.x + (to.x - from.x) * w, y: from.y + (to.y - from.y) * w, z };
-      draw();
-      if (t < 1) tween = requestAnimationFrame(step);
-    };
-    tween = requestAnimationFrame(step);
-  }
-  function go(n, glide = true) {
-    if (!n || n.removed) return;
-    focus = n; options.onFocus?.(n);
-    const to = fit(n);
-    if (glide) animate(to); else { cam = to; draw(); }
+      const group = make('g', 'field-region'), area = make('path', 'field-fill'), line = make('path', 'field-edge');
+      group.classList.toggle('is-active', block.matches('.active, [aria-current="page"]'));
+      group.classList.toggle('is-attn', block.matches('[data-attn]'));
+      const tint = getComputedStyle(block).getPropertyValue('--region-tint').trim();
+      if (tint) group.style.setProperty('--region-tint', tint);
+      area.setAttribute('d', fill); line.setAttribute('d', edge);
+      group.append(area, line);
+      return group;
+    }));
   }
 
-  // Pointer: tap focuses, drag pans, wheel and pinch zoom.
-  const pointers = new Map(); let moved = false, pinch = null;
-  stage.addEventListener('pointerdown', (event) => {
-    if (event.target.closest('input, textarea, select, .nest-hosts')) return;
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY }); moved = false;
-    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.z }; }
-  });
-  addEventListener('pointermove', (event) => {
-    const last = pointers.get(event.pointerId); if (!last) return;
-    const dx = event.clientX - last.x, dy = event.clientY - last.y;
-    if (!moved && Math.hypot(dx, dy) < 5 && !pinch) return;
-    moved = true; cancelAnimationFrame(tween); stage.classList.add('is-dragging');
-    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (pinch && pointers.size === 2) { const [a, b] = [...pointers.values()]; zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d / cam.z); }
-    else { cam = { ...cam, x: cam.x - dx / cam.z, y: cam.y - dy / cam.z }; request(); }
-  });
-  const release = (event) => { pointers.delete(event.pointerId); if (pointers.size < 2) pinch = null; if (!pointers.size) stage.classList.remove('is-dragging'); };
-  addEventListener('pointerup', release); addEventListener('pointercancel', release);
-  function zoomAt(mx, my, k) {
-    const rect = stage.getBoundingClientRect(), W = rect.width, H = rect.height, px = mx - rect.left - W / 2, py = my - rect.top - H / 2;
-    const z = Math.max(0.05, Math.min(cam.z * k, 400 / Math.min(...[...nodes.values()].map((n) => n.rho || Infinity))));
-    const wx = cam.x + px / cam.z, wy = cam.y + py / cam.z;
-    cam = { x: wx - px / z, y: wy - py / z, z }; request();
-  }
-  stage.addEventListener('wheel', (event) => { if (event.target.closest('.nest-hosts')) return; event.preventDefault(); cancelAnimationFrame(tween); zoomAt(event.clientX, event.clientY, Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015))); }, { passive: false });
-  layer.addEventListener('click', (event) => {
-    if (moved) return;
-    const el = event.target.closest('.nest-cell'); if (!el || el.classList.contains('nest-slot')) return;
-    const n = nodes.get(el.dataset.id);
-    if (n === focus) return options.onCore?.(n) === false ? undefined : go(n.parent || root);
-    if (n.kids.some((k) => !k.removed) || n.host) return go(n);
-    if (options.onLeaf?.(n) !== false) go(n.parent || root);
-  });
-  addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || stage.closest('.hidden, [hidden]') || event.target.closest?.('.nest-hosts input, .nest-hosts textarea, dialog')) return;
-    if (document.activeElement?.tagName === 'INPUT') document.activeElement.blur();
-    go(focus.parent || root);
-  });
-  new ResizeObserver(() => go(focus, false)).observe(stage);
-
-  function relayout(n = root) { index(n, n.parent, n.depth || 0); layout(n); request(); }
-  index(root, null, 0); root.x = 0; root.y = 0; root.rho = 1000; layout(root);
-  return {
-    nodes, go, relayout, refresh: (n) => { const el = els.get(n.id), core = els.get(n.id + '~core'); if (el) fill(el, n); if (core) fill(core, n); request(); },
-    get focus() { return focus; }, redraw: request, element: (n) => els.get(n.id),
-    refreshAll: () => { for (const [key, el] of els) { const n = nodes.get(key.replace(/~core$/, '')); if (n) fill(el, n); } request(); },
-  };
+  const request = () => { if (!queued) queued = requestAnimationFrame(layout); };
+  const watch = new ResizeObserver(request);
+  watch.observe(document.documentElement);
+  new MutationObserver(() => { request(); for (const block of collect()) watch.observe(block); })
+    .observe(container, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+  for (const block of collect()) watch.observe(block);
+  request();
+  return { layout: request };
 }
 
-// The page is one nested honeycomb: Catalog is the outer cell, the six views are its
-// cells, and each view holds its services or records as smaller cells, down to facts.
-let context = null, unavailable = false;
+// The page is one honeycomb field: the Catalog header, the six views and every
+// service, record or endpoint of the open view are merged patches of its cells.
+let context = null, unavailable = false, notice = '';
 const viewIds = Object.keys(views);
 const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
 const viewIcons = { market: 'store', consumption: 'receipt', products: 'package', earnings: 'coins', resources: 'server', api: 'code' };
-const tree = { id: 'catalog', glyph: 'R8', label: 'RE8CH Catalog', kids: viewIds.map(id => ({ id, view: id, label: views[id][0], sub: views[id][2], icon: viewIcons[id], kids: [] })) };
-const trail = $('#trail');
+const page = $('#field'), shown = {};
+const current = () => views[location.hash.slice(1)] ? location.hash.slice(1) : 'market';
+const node = (tag, className, text) => { const item = document.createElement(tag); if (className) item.className = className; if (text != null) item.textContent = text; return item; };
 
 function setContext(ctx) {
   context = ctx; unavailable = false;
-  const role = ctx?.memberships?.find(m => m.tenantRef === ctx.activeTenantRef)?.role;
-  tree.label = ctx ? ctx.activeTenantRef : 'RE8CH Catalog';
-  tree.sub = ctx ? `角色：${role || '成员'} · 点中心前往 User Hub 切换组织` : '访客预览 · 点中心通过 User Hub 登录';
-  hive?.refresh(tree);
+  render();
 }
 
 function setContextUnavailable() {
   unavailable = true;
-  tree.label = '会话已连接';
-  tree.sub = 'Catalog 服务暂时不可用；登录会话已保留，请稍后重试。';
-  hive?.refresh(tree);
+  render();
 }
 
-const fact = (id, label, sub, extra = {}) => ({ id, label, sub, ...extra });
-const login = id => fact(id, '连接会话', '通过 User Hub 登录后读取当前组织的数据', { act: startLogin, attn: true });
+const login = { title: '连接会话', body: '通过 User Hub 登录后读取当前组织的数据。', action: ['通过 User Hub 登录', () => startLogin()], attn: true, span: 'half' };
 
 function serviceView(s) {
   return {
@@ -490,73 +382,104 @@ function serviceView(s) {
   };
 }
 
-// A service opens into its facts; the first one of a view is drawn larger.
-function serviceCells(view, items, locked) {
-  return items.map(serviceView).map((s, i) => {
-    const id = `${view}-${i}`;
-    return { id, glyph: initials(s.name), label: s.name, sub: s.kind, size: i ? 1 : 2, chosen: s.purchasable, kids: [
-      fact(`${id}-about`, '说明', s.description, { size: 2 }),
-      fact(`${id}-kind`, '类型', s.kind),
-      fact(`${id}-meter`, '计量', s.meter),
-      fact(`${id}-price`, '价格', s.price || (locked ? '连接会话后查看' : '尚未发布价格')),
-      fact(`${id}-state`, s.purchasable ? '可购买' : '预览', s.purchasable ? '当前组织可下单' : '仅展示', { chosen: s.purchasable }),
-      ...(s.ref ? [fact(`${id}-ref`, '服务编号', s.ref)] : []),
-      ...(locked ? [login(`${id}-login`)] : []),
-    ] };
-  });
+function serviceCards(items, locked) {
+  return items.map(serviceView).map((s) => ({
+    kicker: s.kind, title: s.name, body: s.description, chosen: s.purchasable,
+    facts: [['计量', s.meter], ['价格', s.price || (locked ? '连接会话后查看' : '尚未发布价格')], ['状态', s.purchasable ? '当前组织可下单' : '仅展示'], ...(s.ref ? [['服务编号', s.ref]] : [])],
+  }));
 }
 
-function recordCells(view, data, title) {
+function recordCards(data, title) {
   const rows = data.items || data.subscriptions || data.ratings || data.allocations || [];
-  return rows.map((r, i) => ({ id: `${view}-${i}`, glyph: initials(r.name || r.serviceRef || title), label: r.name || r.serviceRef || r.id || '记录', sub: String(r.status || r.lifecycle || r.amount || 'active') }));
+  return rows.map((r) => ({ kicker: title, title: r.name || r.serviceRef || r.id || '记录', facts: [['状态', String(r.status || r.lifecycle || r.amount || 'active')]] }));
 }
 
-const apiCells = () => [
-  fact('api-base', 'Catalog BFF', API, { size: 2 }),
-  ...endpoints.map(([method, path, description], i) => fact(`api-${i}`, path, description, { glyph: method, method: true })),
-  ...(token() ? [fact('api-clear', '清除会话', '退出 Catalog，不影响 User Hub', { act: () => { sessionStorage.removeItem(KEY); setContext(null); loadAll(); } })] : []),
+const apiCards = () => [
+  { kicker: 'Catalog BFF', title: API, body: views.api[2], span: 'full' },
+  ...endpoints.map(([method, path, description]) => ({ method, title: path, body: description, span: 'half' })),
+  ...(token() ? [{ title: '清除会话', body: '退出 Catalog，不影响 User Hub。', action: ['清除会话', () => { sessionStorage.removeItem(KEY); setContext(null); loadAll(); }], span: 'half' }] : []),
 ];
 
-function fill(view, kids, sub) {
-  const node = hive.nodes.get(view);
-  node.kids = kids.length ? kids : [fact(`${view}-empty`, '尚无数据', '该组织还没有此类记录。', { off: true })];
-  node.sub = sub ?? views[view][2];
-  hive.relayout(); hive.refresh(node);
+function fill(view, cards, sub) {
+  shown[view] = { cards: cards.length ? cards : [{ title: '尚无数据', body: '该组织还没有此类记录。', span: 'half' }], sub: sub ?? views[view][2] };
+  if (view === current()) render();
+}
+
+function region(className, span, view) {
+  const block = node('section', className);
+  block.dataset.span = span;
+  const tint = hexAppearance.palette === 'spectrum' && view ? viewHues[view] : '';
+  if (tint) block.style.setProperty('--region-tint', tint);
+  return block;
+}
+
+function card(view, c) {
+  const block = region('catalog-card', c.span || 'third', view);
+  if (c.attn) block.dataset.attn = '';
+  if (c.chosen) block.classList.add('active');
+  if (c.kicker) block.append(node('p', 'card-kicker', c.kicker));
+  const title = node('h3', null, c.title);
+  if (c.method) title.prepend(node('span', 'card-method', c.method));
+  block.append(title);
+  if (c.body) block.append(node('p', 'card-body', c.body));
+  if (c.facts?.length) {
+    const facts = node('dl', 'card-facts');
+    for (const [label, value] of c.facts) facts.append(node('dt', null, label), node('dd', null, value));
+    block.append(facts);
+  }
+  if (c.action) {
+    const button = node('button', 'card-action', c.action[0]);
+    button.type = 'button'; button.addEventListener('click', c.action[1]);
+    block.append(button);
+  }
+  return block;
+}
+
+function render() {
+  const view = current();
+  const head = region('catalog-head', '14|full');
+  const role = context?.memberships?.find(m => m.tenantRef === context.activeTenantRef)?.role;
+  head.append(node('h1', null, 'RE8CH Catalog'), node('p', null,
+    notice || (unavailable ? 'Catalog 服务暂时不可用；登录会话已保留，请稍后重试。' : context ? `${context.activeTenantRef} · 角色：${role || '成员'}` : '访客预览，登录后读取当前组织的数据。')));
+  const go = node('button', 'card-action', token() ? '在 User Hub 切换组织' : '通过 User Hub 登录');
+  go.type = 'button'; go.addEventListener('click', () => startLogin());
+  head.append(go);
+  const links = viewIds.map((id) => {
+    const link = region('catalog-view', '5|pair', id);
+    const anchor = node('a'); anchor.href = `#${id}`; anchor.innerHTML = icon(viewIcons[id]); anchor.append(node('span', null, views[id][0]));
+    if (id === view) { link.classList.add('active'); anchor.setAttribute('aria-current', 'page'); }
+    link.append(anchor);
+    return link;
+  });
+  const heading = region('catalog-heading', 'full', view);
+  heading.append(node('h2', null, views[view][0]), node('p', null, shown[view]?.sub || views[view][2]));
+  page.replaceChildren(head, ...links, heading, ...(shown[view]?.cards || []).map((c) => card(view, c)));
 }
 
 async function load(view) {
   const [title, path] = views[view];
-  if (view === 'api') return fill(view, apiCells());
+  if (view === 'api') return fill(view, apiCards());
   if (!token()) {
-    if (view === 'market' || view === 'products' || view === 'resources') return fill(view, serviceCells(view, preview, true), '示例服务，仅展示产品形态');
-    return fill(view, [login(`${view}-login`)], '登录后查看');
+    if (view === 'market' || view === 'products' || view === 'resources') return fill(view, [...serviceCards(preview, true), login], '示例服务，仅展示产品形态');
+    return fill(view, [login], '登录后查看');
   }
-  hive.nodes.get(view).sub = '正在读取组织数据…'; hive.refresh(hive.nodes.get(view));
+  shown[view] = { ...shown[view], sub: '正在读取组织数据…' };
+  if (view === current()) render();
   try {
     const d = await request(path);
-    if (view === 'market' || view === 'products') fill(view, serviceCells(view, d.items || []));
+    if (view === 'market' || view === 'products') fill(view, serviceCards(d.items || []));
     else if (view === 'resources') {
       const items = (d.items || []).map(r => ({ ...r, serviceRef: r.id || r.resourceRef, description: r.description || '由 Bifurcate 按当前 User Hub 组织隔离。', meter: r.meter || 'provider-defined' }));
       const fallback = (d.providers || []).map(p => ({ name: providers[p]?.[0] || p, kind: providers[p]?.[1] || '外援资源', description: '组织拥有的外援资源入口，凭据保留在提供方。', meter: 'provider-defined', serviceRef: p }));
-      fill(view, serviceCells(view, items.length ? items : fallback), items.length ? '当前组织资源' : '资源提供方');
+      fill(view, serviceCards(items.length ? items : fallback), items.length ? '当前组织资源' : '资源提供方');
     }
-    else { const cells = recordCells(view, d, title); fill(view, cells, cells.length ? `共 ${cells.length} 条记录` : '暂无记录'); }
+    else { const cards = recordCards(d, title); fill(view, cards, cards.length ? `共 ${cards.length} 条记录` : '暂无记录'); }
   } catch (e) {
     if (sessionRejected(e)) { sessionStorage.removeItem(KEY); setContext(null); loadAll(); }
-    else fill(view, [fact(`${view}-error`, '暂时无法读取', e.message, { attn: true, size: 2 })], '暂时无法读取');
+    else fill(view, [{ title: '暂时无法读取', body: e.message, attn: true, span: 'half' }], '暂时无法读取');
   }
 }
 const loadAll = () => Promise.all(viewIds.map(load));
-
-function retint() {
-  for (const node of tree.kids) node.tint = hexAppearance.palette === 'spectrum' ? viewHues[node.id] : 'var(--hex-tint)';
-  hive?.refreshAll();
-}
-
-function showTrail(n) {
-  const path = []; for (let c = n; c; c = c.parent) path.unshift(c.label);
-  trail.replaceChildren(...path.flatMap((text, i) => { const item = document.createElement('span'); item.textContent = text; return i ? [Object.assign(document.createElement('i'), { textContent: '›' }), item] : [item]; }));
-}
 
 async function boot() {
   await finishLogin();
@@ -569,7 +492,7 @@ async function boot() {
         setContext(null);
       } else {
         setContextUnavailable();
-        return fill('api', apiCells());
+        return fill('api', apiCards());
       }
     }
   } else setContext(null);
@@ -604,17 +527,10 @@ async function finishLogin() {
   if (!response.ok || !session.access_token) throw Error(session.error_description || 'User Hub 登录失败');
   sessionStorage.setItem(KEY, session.access_token);
 }
-hive = createNest($('#hive'), tree, {
-  tint: 'var(--hex-tint)', lift: 6, pad: 72,
-  onCreate(cell, n) { cell.classList.toggle('is-method', !!n.method); if (n.icon) { const glyph = cell.querySelector('.nest-glyph'); glyph.innerHTML = icon(n.icon); glyph.hidden = false; } },
-  onFocus: showTrail,
-  onLeaf(n) { if (n.act) n.act(); else hive.go(n); return false; },
-  onCore(n) { if (n === tree) { startLogin(); return false; } },
-});
+createField(page, () => [...page.children], { max: 1200, top: 18, bottom: 36 });
 applyHexAppearance();
 mountHexTuner(text => text);
-retint();
-new MutationObserver(retint).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+addEventListener('hashchange', render);
 setContext(null);
-hive.go(tree, false);
-boot().catch(e => { setContext(null); tree.sub = e.message; hive.refresh(tree); });
+boot().catch(e => { notice = e.message; setContext(null); });
