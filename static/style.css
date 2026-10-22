@@ -128,7 +128,7 @@ body { background: transparent; }
 .hex-tuner-reset { justify-self: start; }
 @keyframes hex-arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .hex-comb[data-hex-ready] > .hex, .hex, .hex-tuner, .hex-tuner-trigger { transition: none !important; animation: none !important; } }
-@media print { .field-lattice, .hex-tuner, .hex-tuner-trigger { display: none; } }
+@media print { .field-lattice, .float-bubbles, .hex-tuner, .hex-tuner-trigger { display: none; } }
   --tint: var(--hex-tint); --a: var(--hex-alpha); --open: 0;
   position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--R) * .03);
   min-width: 0; padding: 0 calc(var(--R) * .2); border: 0; margin: 0; color: var(--ink); font: inherit; text-align: center; cursor: pointer; pointer-events: auto;
@@ -143,6 +143,7 @@ body { background: transparent; }
    sits on the merged patch of cells it claims; the patch, drawn in the lattice,
    is its surface, so regions carry no box of their own. */
 :root { --field-r: 18px; }
+.float-bubbles { position: fixed; left: 0; top: 0; z-index: -1; pointer-events: none; }
 .field-lattice { position: absolute; left: 0; top: 0; z-index: -1; display: block; overflow: visible; pointer-events: none; color: var(--line-strong); }
 .field-grid { fill: none; stroke: currentColor; stroke-width: 1; opacity: calc(var(--hex-field) * .9); }
 .field-region { --tint: var(--region-tint, var(--hex-tint)); }

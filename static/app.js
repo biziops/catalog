@@ -53,7 +53,7 @@ const sessionRejected = error => error?.status === 401 || error?.status === 403 
 // it overlaps no earlier tile, so mixed sizes interlock at any width.
 const hexAppearanceKey = 're8ch.honeycomb';
 const hexPalette = { accent: 'var(--accent)', teal: '#0f766e', green: '#15803d', amber: '#b45309', rose: '#be123c', violet: '#6d28d9', slate: '#475569' };
-const hexDefaults = { tint: 'accent', palette: 'spectrum', fill: 0.06, edge: 0.4, field: 0.5, rhythm: 'staggered' };
+const hexDefaults = { tint: 'accent', palette: 'spectrum', fill: 0.06, edge: 0.4, field: 0.5, rhythm: 'staggered', motion: 'float' };
 const hexColor = (value) => hexPalette[value] || (/^#[0-9a-f]{6}$/i.test(value || '') ? value : '');
 const hexClamp = (value, min, max, fallback) => Number.isFinite(Number(value)) ? Math.min(max, Math.max(min, Number(value))) : fallback;
 function readHexAppearance() {
@@ -66,9 +66,11 @@ function readHexAppearance() {
     edge: hexClamp(saved.edge, 0.1, 1, hexDefaults.edge),
     field: hexClamp(saved.field, 0, 1, hexDefaults.field),
     rhythm: saved.rhythm === 'uniform' ? 'uniform' : 'staggered',
+    motion: saved.motion === 'still' ? 'still' : 'float',
   };
 }
 let hexAppearance = readHexAppearance();
+let hexFloat = null;
 function applyHexAppearance(changes) {
   if (changes) {
     hexAppearance = { ...hexAppearance, ...changes };
@@ -79,6 +81,7 @@ function applyHexAppearance(changes) {
   root.setProperty('--hex-alpha', hexAppearance.fill);
   root.setProperty('--hex-edge', hexAppearance.edge);
   root.setProperty('--hex-field', hexAppearance.field);
+  hexFloat?.refresh();
   if (!changes || 'rhythm' in changes || 'palette' in changes)
     for (const comb of document.querySelectorAll('.hex-comb')) layoutHoneycomb(comb, true);
 }
@@ -220,6 +223,7 @@ function mountHexTuner(t) {
     panel.append(head, swatches,
       choice('配色', 'palette', [['mono', '单色'], ['spectrum', '多彩']]),
       choice('大小', 'rhythm', [['staggered', '错落'], ['uniform', '统一']]),
+      choice('动态', 'motion', [['float', '浮动'], ['still', '静止']]),
       slider('填充透明度', 'fill', 0, 50), slider('描边透明度', 'edge', 10, 100), slider('背景蜂窝', 'field', 0, 100), reset);
   };
   const open = (show) => {
@@ -351,6 +355,104 @@ function createField(container, collect, options = {}) {
   for (const block of collect()) watch.observe(block);
   request();
   return { layout: request };
+}
+
+// Float: the honeycomb's cells drift like bubbles. Every visible .hex bobs on its own
+// slow orbit and slides away from the pointer; a canvas behind the page releases
+// hexagonal bubbles at three depths that rise through the lattice, link to close
+// neighbours and part around the pointer. Cells move by the CSS translate property,
+// which leaves transform to hover and press. Everything holds still for reduced
+// motion, a hidden tab or the "still" appearance setting.
+function createFloat() {
+  const TAU = Math.PI * 2, still = matchMedia('(prefers-reduced-motion: reduce)');
+  const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+  canvas.className = 'float-bubbles'; canvas.setAttribute('aria-hidden', 'true');
+  document.body.prepend(canvas);
+  const pointer = { x: -1e4, y: -1e4 }, seeds = new WeakMap();
+  let bubbles = [], colors = [], W = 0, H = 0, frame = 0, lastScroll = scrollY;
+  const moving = () => !still.matches && !document.hidden && hexAppearance.motion !== 'still';
+  const bubble = (anywhere) => {
+    const depth = Math.random();
+    return { x: Math.random() * W, y: anywhere ? Math.random() * H : H + 24, depth, r: 3 + depth * 9, vy: .08 + depth * .32, sway: Math.random() * TAU, spin: Math.random() * TAU, color: colors[Math.floor(Math.random() * colors.length)], px: 0, py: 0 };
+  };
+  function paint() {
+    const root = getComputedStyle(document.documentElement);
+    const tint = root.getPropertyValue('--hex-tint').trim() || root.getPropertyValue('--accent').trim();
+    colors = hexAppearance.palette === 'spectrum' ? Object.values(hexPalette).map((value) => value.startsWith('var(') ? tint : value) : [tint];
+    for (const b of bubbles) b.color = colors[Math.floor(Math.random() * colors.length)];
+  }
+  function resize() {
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    W = innerWidth; H = innerHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    Object.assign(canvas.style, { width: `${W}px`, height: `${H}px` });
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    paint();
+    bubbles = Array.from({ length: Math.round(Math.min(90, W * H / 18000)) }, () => bubble(true));
+  }
+  const hexPath = (x, y, r, a) => { ctx.beginPath(); for (let i = 0; i < 6; i++) { const t = a + i * TAU / 6; ctx[i ? 'lineTo' : 'moveTo'](x + r * Math.cos(t), y + r * Math.sin(t)); } ctx.closePath(); };
+  function drift(t) {
+    const cells = [...document.querySelectorAll('.hex')], boxes = cells.map((cell) => cell.getBoundingClientRect());
+    cells.forEach((cell, i) => {
+      const box = boxes[i];
+      if (!box.width || box.bottom < 0 || box.top > H) return;
+      let s = seeds.get(cell);
+      if (!s) seeds.set(cell, s = { phase: Math.random() * TAU, speed: .0004 + Math.random() * .0003, amp: 2 + Math.random() * 3, x: 0, y: 0 });
+      let x = s.amp * Math.sin(s.phase + t * s.speed), y = s.amp * Math.cos(s.phase * 1.3 + t * s.speed * 1.2);
+      const dx = box.left + box.width / 2 - s.x - pointer.x, dy = box.top + box.height / 2 - s.y - pointer.y, d = Math.hypot(dx, dy), reach = 60 + box.width;
+      if (d < reach && d > 0) { const push = (1 - d / reach) * 12; x += dx / d * push; y += dy / d * push; }
+      s.x += (x - s.x) * .12; s.y += (y - s.y) * .12;
+      cell.style.setProperty('translate', `${s.x.toFixed(2)}px ${s.y.toFixed(2)}px`);
+    });
+  }
+  function rise(t) {
+    const alpha = hexAppearance.field, scrolled = scrollY - lastScroll;
+    lastScroll = scrollY;
+    ctx.clearRect(0, 0, W, H);
+    for (const b of bubbles) {
+      b.y -= b.vy + scrolled * (.15 + b.depth * .35);
+      b.sway += .004 + b.depth * .004; b.spin += .0015;
+      const dx = b.x - pointer.x, dy = b.y - pointer.y, d = Math.hypot(dx, dy);
+      if (d < 120 && d > 0) { b.px += dx / d * (1 - d / 120) * 2; b.py += dy / d * (1 - d / 120) * 2; }
+      b.px *= .94; b.py *= .94;
+      if (b.y < -30 || b.y > H + 60) Object.assign(b, bubble(false), b.y > H + 60 ? { y: -24 } : {});
+    }
+    ctx.lineWidth = 1;
+    for (let i = 0; i < bubbles.length; i++) for (let j = i + 1; j < bubbles.length; j++) {
+      const a = bubbles[i], b = bubbles[j];
+      if (Math.abs(a.depth - b.depth) > .35) continue;
+      const d = Math.hypot(a.x + a.px - b.x - b.px, a.y + a.py - b.y - b.py);
+      if (d > 110) continue;
+      ctx.globalAlpha = alpha * .35 * (1 - d / 110) * (.4 + a.depth);
+      ctx.strokeStyle = a.color;
+      ctx.beginPath(); ctx.moveTo(a.x + a.px, a.y + a.py); ctx.lineTo(b.x + b.px, b.y + b.py); ctx.stroke();
+    }
+    for (const b of bubbles) {
+      const x = b.x + b.px + Math.sin(b.sway) * 6 * (1 - b.depth * .5), y = b.y + b.py;
+      hexPath(x, y, b.r, b.spin + Math.PI / 6);
+      ctx.globalAlpha = alpha * (.12 + b.depth * .22); ctx.fillStyle = b.color; ctx.fill();
+      ctx.globalAlpha = alpha * (.35 + b.depth * .5); ctx.strokeStyle = b.color; ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  function tick(t) {
+    frame = 0;
+    if (!moving()) return settle();
+    drift(t); rise(t);
+    frame = requestAnimationFrame(tick);
+  }
+  function settle() {
+    ctx.clearRect(0, 0, W, H);
+    for (const cell of document.querySelectorAll('.hex')) cell.style.removeProperty('translate');
+  }
+  const start = () => { if (!frame && moving()) frame = requestAnimationFrame(tick); else if (!moving()) settle(); };
+  addEventListener('pointermove', (event) => { pointer.x = event.clientX; pointer.y = event.clientY; }, { passive: true });
+  document.documentElement.addEventListener('pointerleave', () => { pointer.x = pointer.y = -1e4; });
+  addEventListener('resize', resize);
+  document.addEventListener('visibilitychange', start);
+  still.addEventListener('change', start);
+  resize(); start();
+  return { refresh() { paint(); start(); } };
 }
 
 // The page is one honeycomb field: the Catalog header, the six views and every
@@ -527,6 +629,7 @@ async function finishLogin() {
   if (!response.ok || !session.access_token) throw Error(session.error_description || 'User Hub 登录失败');
   sessionStorage.setItem(KEY, session.access_token);
 }
+hexFloat = createFloat();
 createField(page, () => [...page.children], { max: 1200, top: 18, bottom: 36 });
 applyHexAppearance();
 mountHexTuner(text => text);
