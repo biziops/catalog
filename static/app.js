@@ -238,11 +238,14 @@ function mountHexTuner(t) {
 }
 
 // Field: the whole page is one honeycomb lattice in document coordinates, drawn
-// faintly behind everything. Each content block claims a patch of cells (rows r0…,
-// columns c0…) and sits in the rectangle that patch covers completely; the patch is
-// drawn merged, one region with a single outline. Blocks are packed in reading
-// order onto a skyline, one empty row and column apart, so content never floats
-// off the grid. Styles go through CSSOM only, so a strict style-src CSP holds.
+// faintly behind everything. Each content block claims a hexagonal cluster of its
+// cells: a band of full rows with caps that narrow by one cell per row above and
+// below, so the outline runs along the lattice's own 60° edges. The block sits in the
+// rectangle its cluster covers completely and the cluster is drawn merged, one
+// region with a single outline. The first block is the core, placed left of centre;
+// every later block takes the free spot nearest the core, one empty cell from its
+// neighbours, so the page grows outward in rings instead of rows. Styles go through
+// CSSOM only, so a strict style-src CSP holds.
 function createField(container, collect, options = {}) {
   const NS = 'http://www.w3.org/2000/svg', S3 = Math.sqrt(3);
   const make = (tag, className) => { const node = document.createElementNS(NS, tag); if (className) node.classList.add(className); return node; };
@@ -258,18 +261,35 @@ function createField(container, collect, options = {}) {
   const ring = (points) => `M${points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L')}Z`;
   // The neighbour across edge i (NE, E, SE, SW, W, NW); odd rows sit half a cell right.
   const across = (c, row, i) => { const o = row & 1; return [[c + o, row - 1], [c + 1, row], [c + o, row + 1], [c - 1 + o, row + 1], [c - 1, row], [c - 1 + o, row - 1]][i]; };
+  const key = (c, row) => row * 4096 + c + 2048;
   const visible = (block) => block.isConnected && block.offsetParent !== null;
 
-  function spanOf(block, columns, w) {
-    const narrow = columns < (options.narrow || 22);
-    // "wide|narrow" picks a span per viewport; "pair" is half the row on any width.
+  // Content width in cells. "wide|narrow" picks one per viewport; "pair" is half a narrow row.
+  function widthOf(block, columns, w, avail, narrow) {
     const [wide, slim = wide] = (block.dataset.span || options.span || 'full').split('|'), span = narrow ? slim : wide;
-    if (span === 'pair') return Math.floor((columns - 1) / 2);
-    if (span.endsWith('px')) return Math.min(columns, Math.ceil((parseFloat(span) + w / 2) / w));
-    if (span === 'half') return narrow ? columns : Math.floor((columns - 1) / 2);
-    if (span === 'third') return narrow ? columns : Math.floor((columns - 2) / 3);
-    if (span === 'full') return columns;
-    return Math.max(2, Math.min(columns, Number(span) || columns));
+    if (span === 'pair') return Math.max(2, Math.floor((columns - 1) / 2) - 2);
+    if (span.endsWith('px')) return Math.max(2, Math.min(avail, Math.ceil((parseFloat(span) + w / 2) / w)));
+    if (span === 'full' || (narrow && (span === 'half' || span === 'third'))) return avail;
+    if (span === 'half') return Math.max(Math.floor(avail * .5), Math.min(avail, 16));
+    if (span === 'third') return Math.max(Math.floor(avail * .34), Math.min(avail, 11));
+    // Wide fixed spans shrink on tablets so smaller clusters still fit beside them.
+    const cells = Number(span) || avail;
+    return Math.max(2, Math.min(avail, cells < 8 ? cells : Math.round(cells * Math.min(1, columns / 36))));
+  }
+
+  // The cluster for content W cells wide and N rows tall, anchored at its first band
+  // row rb and the band's first column c0: rows of [first column, span].
+  function cluster(rb, c0, { M, m, c }) {
+    const rows = new Map();
+    for (let i = 0; i < m; i++) rows.set(rb + i, [c0, M]);
+    for (const [edge, step] of [[rb, -1], [rb + m - 1, 1]]) {
+      let hx = 2 * c0 + (edge & 1);
+      for (let j = 1; j <= c; j++) {
+        const row = edge + step * j; hx += 1;
+        rows.set(row, [(hx - (row & 1)) / 2, M - j]);
+      }
+    }
+    return rows;
   }
 
   function layout() {
@@ -278,35 +298,61 @@ function createField(container, collect, options = {}) {
     const w = S3 * r, row = 1.5 * r, docW = document.documentElement.clientWidth;
     const blocks = collect().filter(visible);
     const box = container.getBoundingClientRect(), ox = box.left + scrollX, oy = box.top + scrollY;
-    const width = Math.min(docW - 32, options.max || 1200), left = (docW - width) / 2;
-    const colA = Math.ceil((left - w / 2) / w), columns = Math.max(4, Math.floor((left + width) / w) - colA);
+    const width = Math.min(docW - (docW < 600 ? 16 : 32), options.max || 1200), left = (docW - width) / 2;
+    // Columns whose cells, odd rows included, lie wholly inside the margins.
+    const colA = Math.ceil(left / w), columns = Math.max(6, Math.floor((left + width) / w - .5) - colA);
     const rowA = Math.ceil((oy + (options.top ?? r) - r / 2) / row);
+    const narrow = columns < (options.narrow || 20), capMax = narrow ? 1 : (options.caps || 4), avail = columns - 2 - capMax;
     // Widths first, then every height in one reflow.
     const plan = blocks.map((block) => {
-      const span = spanOf(block, columns, w);
+      const W = widthOf(block, columns, w, avail, narrow);
       block.classList.add('field-block');
-      Object.assign(block.style, { position: 'absolute', width: `${span * w - w / 2}px`, minHeight: '' });
-      return { block, span };
+      Object.assign(block.style, { position: 'absolute', width: `${W * w - w / 2}px`, minHeight: '' });
+      return { block, W };
     });
-    for (const item of plan) item.rows = Math.max(2, Math.ceil((item.block.offsetHeight - r) / row) + 1);
-    const skyline = new Array(columns + 1).fill(rowA);
-    let floor = rowA, bottom = oy;
-    const shapes = [];
     for (const item of plan) {
-      const need = Math.min(columns + 1, item.span + 1);
-      let best = null;
-      const starts = item.block.dataset.align === 'center' ? [Math.floor((columns - item.span) / 2)] : Array.from({ length: columns + 2 - need }, (_, s) => s);
-      for (const s of starts) {
-        const at = Math.max(floor, ...skyline.slice(s, s + need));
-        if (!best || at < best.at) best = { s, at };
+      const N = Math.max(3, Math.ceil((item.block.offsetHeight - r) / row) + 1);
+      const e = Math.min(capMax, Math.floor((N - 1) / 2)), m = Math.max(1, N - 2 * e), M = Math.min(columns, item.W + 1 + e);
+      // Caps beyond the content only round the cluster toward a regular hexagon.
+      Object.assign(item, { N, e, m, M, c: Math.max(e, Math.min(capMax, Math.round(M / 4))) });
+    }
+    const blocked = new Set(), shapes = [];
+    let core = null, bottom = oy;
+    for (const item of plan) {
+      const { M, m, c } = item;
+      const height = (m + 2 * c) * row;
+      const target = core || [narrow ? left + width / 2 : left + width * (options.coreX ?? .36), rowA * row + (narrow ? 0 : 5 * row) + height / 2];
+      // A phone has no room for rings, so there the clusters flow in reading order.
+      const candidates = [];
+      for (let rb = rowA + c; rb < rowA + c + 400; rb++) for (let c0 = colA; c0 + M <= colA + columns; c0++) {
+        const cx = (c0 + M / 2) * w + (rb & 1) * w / 4, cy = (rb + (m - 1) / 2) * row + r;
+        candidates.push([narrow ? (rb - c) * 1e4 + c0 : (cx - target[0]) ** 2 + (cy - target[1]) ** 2, rb, c0]);
       }
-      const c0 = colA + best.s, r0 = best.at, k = item.rows;
-      for (let c = best.s; c < best.s + need; c++) skyline[c] = r0 + k + 1;
-      floor = r0;
-      const x0 = c0 * w + w / 2, y0 = r0 * row + r / 2, y1 = (r0 + k - 1) * row + 1.5 * r;
-      Object.assign(item.block.style, { left: `${x0 - ox}px`, top: `${y0 - oy}px`, minHeight: `${y1 - y0}px` });
-      bottom = Math.max(bottom, y1 + r);
-      shapes.push({ block: item.block, c0, r0, k, span: item.span });
+      candidates.sort((a, b) => a[0] - b[0]);
+      let rows = null;
+      for (const [, rb, c0] of candidates) {
+        const shape = cluster(rb, c0, item);
+        let free = true;
+        for (const [rr, [first, span]] of shape) { for (let cc = first; cc < first + span; cc++) if (blocked.has(key(cc, rr))) { free = false; break; } if (!free) break; }
+        if (free) { rows = shape; item.rb = rb; item.c0 = c0; break; }
+      }
+      if (!rows) continue;
+      const cells = [];
+      for (const [rr, [first, span]] of rows) for (let cc = first; cc < first + span; cc++) {
+        cells.push([cc, rr]); blocked.add(key(cc, rr));
+        for (let i = 0; i < 6; i++) blocked.add(key(...across(cc, rr, i)));
+      }
+      // The content rectangle covers the band and e cap rows on each side.
+      const top = item.rb - item.e, last = item.rb + m - 1 + item.e;
+      let x0 = -Infinity, x1 = Infinity;
+      for (let rr = top; rr <= last; rr++) { const [first, span] = rows.get(rr); const l = first * w + (rr & 1) * w / 2; x0 = Math.max(x0, l); x1 = Math.min(x1, l + span * w); }
+      const y0 = top * row + r / 2, y1 = last * row + 1.5 * r, blockW = item.W * w - w / 2;
+      Object.assign(item.block.style, { left: `${x0 + (x1 - x0 - blockW) / 2 - ox}px`, top: `${y0 - oy}px`, minHeight: `${y1 - y0}px` });
+      const cx = (item.c0 + M / 2) * w + (item.rb & 1) * w / 4, cy = (item.rb + (m - 1) / 2) * row + r;
+      item.block.classList.toggle('field-core', !core);
+      if (!core) core = [cx, cy];
+      bottom = Math.max(bottom, (item.rb + m - 1 + c) * row + 2 * r);
+      shapes.push({ block: item.block, cells });
     }
     container.style.height = `${Math.max(0, bottom - oy + (options.bottom ?? 0))}px`;
     draw(r, w, row, shapes);
@@ -324,14 +370,14 @@ function createField(container, collect, options = {}) {
       pattern.setAttribute('width', w); pattern.setAttribute('height', 2 * row);
       tile.setAttribute('d', [[0, 0], [0, 2], [0, 1], [-1, 1], [0, -1], [-1, -1]].map(([c, rr]) => ring(corners(...centre(c, rr), r))).join(''));
     }
-    regions.replaceChildren(...shapes.map(({ block, c0, r0, k, span }) => {
-      const inside = (c, rr) => rr >= r0 && rr < r0 + k && c >= c0 && c < c0 + span;
+    regions.replaceChildren(...shapes.map(({ block, cells }) => {
+      const own = new Set(cells.map(([c, rr]) => key(c, rr)));
       let fill = '', edge = '';
-      for (let rr = r0; rr < r0 + k; rr++) for (let c = c0; c < c0 + span; c++) {
+      for (const [c, rr] of cells) {
         const points = corners(...centre(c, rr), r);
         fill += ring(corners(...centre(c, rr), r + 0.5));
         points.forEach(([ax, ay], i) => {
-          if (inside(...across(c, rr, i))) return;
+          if (own.has(key(...across(c, rr, i)))) return;
           const [bx, by] = points[(i + 1) % 6];
           edge += `M${ax.toFixed(1)} ${ay.toFixed(1)}L${bx.toFixed(1)} ${by.toFixed(1)}`;
         });
@@ -455,8 +501,9 @@ function createFloat() {
   return { refresh() { paint(); start(); } };
 }
 
-// The page is one honeycomb field: the Catalog header, the six views and every
-// service, record or endpoint of the open view are merged patches of its cells.
+// The page is one honeycomb field: the open view's heading is the core cluster, the six
+// views gather round it as small clusters, and the Catalog header and every service,
+// record or endpoint of the view take the next free spots outward.
 let context = null, unavailable = false, notice = '';
 const viewIds = Object.keys(views);
 const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
@@ -539,7 +586,7 @@ function card(view, c) {
 
 function render() {
   const view = current();
-  const head = region('catalog-head', '14|full');
+  const head = region('catalog-head', '12|full');
   const role = context?.memberships?.find(m => m.tenantRef === context.activeTenantRef)?.role;
   head.append(node('h1', null, 'RE8CH Catalog'), node('p', null,
     notice || (unavailable ? 'Catalog 服务暂时不可用；登录会话已保留，请稍后重试。' : context ? `${context.activeTenantRef} · 角色：${role || '成员'}` : '访客预览，登录后读取当前组织的数据。')));
@@ -553,9 +600,9 @@ function render() {
     link.append(anchor);
     return link;
   });
-  const heading = region('catalog-heading', 'full', view);
+  const heading = region('catalog-heading', '13|full', view);
   heading.append(node('h2', null, views[view][0]), node('p', null, shown[view]?.sub || views[view][2]));
-  page.replaceChildren(head, ...links, heading, ...(shown[view]?.cards || []).map((c) => card(view, c)));
+  page.replaceChildren(heading, ...links, head, ...(shown[view]?.cards || []).map((c) => card(view, c)));
 }
 
 async function load(view) {
