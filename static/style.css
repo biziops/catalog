@@ -143,6 +143,13 @@ body { background: transparent; }
    sits on the merged patch of cells it claims; the patch, drawn in the lattice,
    is its surface, so regions carry no box of their own. */
 :root { --field-r: 18px; }
+@media (max-width: 599px) {
+  :root { --field-r: 12px; }
+  .catalog-view a { font-size: 13px; white-space: nowrap; }
+  .catalog-view a svg { display: none; }
+}
+.field-core.catalog-heading { align-items: center; text-align: center; }
+.field-core.catalog-heading h2 { font-size: 28px; }
 .float-bubbles { position: fixed; left: 0; top: 0; z-index: -1; pointer-events: none; }
 .field-lattice { position: absolute; left: 0; top: 0; z-index: -1; display: block; overflow: visible; pointer-events: none; color: var(--line-strong); }
 .field-grid { fill: none; stroke: currentColor; stroke-width: 1; opacity: calc(var(--hex-field) * .9); }
