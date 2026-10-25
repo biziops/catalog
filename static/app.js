@@ -1,4 +1,4 @@
-const API = 'https://api.re8ch.com/catalog/v1', AUTH = 'https://auth.re8ch.com/auth/v1';
+const DATA_RO = 'https://db-ro.re8ch.com/catalog/v1', DATA_RW = 'https://db-rw.re8ch.com/catalog/v1', AUTH = 'https://auth.re8ch.com/auth/v1';
 const OAUTH_CLIENT_ID = '78b8cdcf-444a-43c1-aa22-c7947046e481';
 const KEY = 're8ch.catalog.access-token', PKCE_KEY = 're8ch.catalog.pkce';
 const views = {
@@ -53,7 +53,8 @@ async function request(path, options = {}) {
   if (!token()) throw Error('AUTH_REQUIRED');
   const method = options.method || 'GET', headers = { Authorization: `Bearer ${token()}` };
   if (options.body) headers['Content-Type'] = 'application/json';
-  const r = await fetch(API + path, { method, headers, body: options.body ? JSON.stringify(options.body) : undefined, cache: 'no-store' }), d = await r.json().catch(() => ({}));
+  const base = method === 'GET' || method === 'HEAD' ? DATA_RO : DATA_RW;
+  const r = await fetch(base + path, { method, headers, body: options.body ? JSON.stringify(options.body) : undefined, cache: 'no-store' }), d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const error = Error(d.error || `Catalog API ${r.status}`);
     error.status = r.status;
@@ -601,7 +602,7 @@ function recordCards(data, title) {
 }
 
 const apiCards = () => [
-  { kicker: 'Catalog BFF', title: API, body: views.api[2], span: 'full' },
+  { kicker: 'Catalog 数据域', title: `${DATA_RO} · ${DATA_RW}`, body: views.api[2], span: 'full' },
   ...endpoints.map((operation) => ({ method: operation.method, title: operation.path, body: operation.description, span: 'half', action: operation.method !== 'GET' ? ['图形化操作', () => runOperation(operation)] : null })),
   ...(token() ? [{ title: '清除会话', body: '退出 Catalog，不影响 User Hub。', action: ['清除会话', () => { sessionStorage.removeItem(KEY); setContext(null); loadAll(); }], span: 'half' }] : []),
 ];

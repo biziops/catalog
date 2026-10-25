@@ -43,7 +43,9 @@ supported for environments that already rotate scoped tokens externally.
 
 Serve `static/` directly. The provider-neutral frontend publishes unchanged to
 Cloudflare Pages and Tencent EdgeOne Pages and calls only
-`https://api.re8ch.com/catalog/v1`.
+Catalog data uses `https://db-ro.re8ch.com/catalog/v1` for reads and
+`https://db-rw.re8ch.com/catalog/v1` for mutations. The `api.re8ch.com`
+boundary is reserved for channel integrations and recharge orchestration.
 
 ```sh
 python3 -m http.server 8080 --directory static
