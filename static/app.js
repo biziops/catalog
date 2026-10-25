@@ -5,6 +5,7 @@ const views = {
   market: ['服务市场', '/services', '浏览组织可购买的服务，查看计量与价格。'],
   consumption: ['我的消费', '/subscriptions', '当前组织的订阅与权益。'],
   products: ['我的产品', '/services', '组织签发的商品、价格版本与发布状态。'],
+  credits: ['Credits', '/credits', 'Credit 余额、充值与消费流水；不计入供应商收益。'],
   earnings: ['供应商收入', '/earnings', '供应商收入、平台费与退款。'],
   resources: ['外援资源', '/resources', '组织拥有的算力、MCP 工具与集群入口。'],
   api: ['API 契约', null, '静态页面只调用 Catalog BFF；Billing 负责权威结算。'],
@@ -15,7 +16,22 @@ const preview = [
   { name: 'AmongClusters', kind: '集群与设备', description: '登记 Kubernetes 集群和 SSH 设备能力；平台不保存凭据、不执行 SSH。', meter: 'resource_hour' },
 ];
 const providers = { bifurcate: ['Bifurcate', '外援算力'], connectool: ['ConnecTool', 'AI 工具'], among_clusters: ['AmongClusters', '集群与设备'] };
-const endpoints = [['GET', '/context', '当前用户、active organization 与成员角色'], ['GET', '/services', '市场和组织签发的商品'], ['POST', '/services', '创建组织商品'], ['PATCH', '/services/{serviceRef}', '更新商品草稿'], ['POST', '/services/{serviceRef}/prices', '发布不可变价格版本'], ['POST', '/services/{serviceRef}/dependencies', '声明 requires、bundles 或 recommends'], ['POST', '/services/{serviceRef}/publish', '健康校验后发布商品'], ['GET · POST', '/resources', '读取或登记外援资源'], ['POST', '/quotes', '冻结价格并预留 Credits'], ['POST', '/quotes/{quoteId}/confirm', '确认报价并创建 entitlement'], ['GET', '/subscriptions', '消费组织的订阅与权益'], ['GET', '/usage', '逐项用量、计价与扣款'], ['GET', '/earnings', '供应商收入、平台费与退款']];
+const endpoints = [
+  { method: 'GET', path: '/context', description: '当前用户、active organization 与成员角色' },
+  { method: 'GET', path: '/services', description: '市场和组织签发的商品' },
+  { method: 'POST', path: '/services', description: '创建组织商品', fields: [['serviceRef', '商品编号'], ['name', '商品名称'], ['description', '商品说明'], ['endpointRef', '交付端点'], ['pricingMode', '计价模式']] },
+  { method: 'PATCH', path: '/services/{serviceRef}', description: '更新商品草稿', pathFields: [['serviceRef', '商品编号']], fields: [['name', '商品名称'], ['description', '商品说明'], ['endpointRef', '交付端点'], ['pricingMode', '计价模式'], ['lifecycle', '生命周期']] },
+  { method: 'POST', path: '/services/{serviceRef}/prices', description: '发布不可变价格版本', pathFields: [['serviceRef', '商品编号']], fields: [['fixedAmountMinor', '固定价格（最小货币单位）', 'number'], ['sourceRef', '价格来源']] },
+  { method: 'POST', path: '/services/{serviceRef}/dependencies', description: '声明商品依赖', pathFields: [['serviceRef', '商品编号']], fields: [['dependencyServiceRef', '依赖商品编号'], ['relationship', '关系：requires / bundles / recommends']] },
+  { method: 'POST', path: '/services/{serviceRef}/publish', description: '健康校验后发布商品', pathFields: [['serviceRef', '商品编号']] },
+  { method: 'POST', path: '/resources', description: '登记外援资源', fields: [['providerKind', '提供方'], ['spec', '资源规格（JSON）', 'json']] },
+  { method: 'POST', path: '/quotes', description: '冻结价格并预留 Credits', fields: [['accountId', 'Credit 账户 ID'], ['serviceRef', '商品编号'], ['scopeHash', '交付范围哈希'], ['expiresAt', '过期时间'], ['idempotencyKey', '幂等键']] },
+  { method: 'POST', path: '/quotes/{quoteId}/confirm', description: '确认报价并创建 entitlement', pathFields: [['quoteId', '报价 ID']] },
+  { method: 'GET', path: '/subscriptions', description: '消费组织的订阅与权益' },
+  { method: 'GET', path: '/usage', description: '逐项用量与 Credit 扣款' },
+  { method: 'GET', path: '/credits', description: 'Credit 钱包；充值与供应商收益分账' },
+  { method: 'GET', path: '/earnings', description: '供应商收益、平台费与退款；不包含 Credit 充值' },
+];
 // Lucide-style outline icons, inlined so the page needs no third-party script under its CSP.
 const icons = {
   store: '<path d="M3 9.5 4.6 4h14.8L21 9.5"/><path d="M3 9.5h18v1a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v7h14v-7"/><path d="M10 20v-4h4v4"/>',
@@ -33,9 +49,11 @@ const $ = s => document.querySelector(s), token = () => sessionStorage.getItem(K
 const esc = v => { const d = document.createElement('div'); d.textContent = String(v ?? ''); return d.innerHTML; };
 const initials = name => { const words = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/); return (words.length > 1 ? words.map(w => [...w][0]).join('') : [...words[0]].slice(0, 2).join('')).slice(0, 2).toUpperCase() || '?'; };
 
-async function request(path) {
+async function request(path, options = {}) {
   if (!token()) throw Error('AUTH_REQUIRED');
-  const r = await fetch(API + path, { headers: { Authorization: `Bearer ${token()}` }, cache: 'no-store' }), d = await r.json().catch(() => ({}));
+  const method = options.method || 'GET', headers = { Authorization: `Bearer ${token()}` };
+  if (options.body) headers['Content-Type'] = 'application/json';
+  const r = await fetch(API + path, { method, headers, body: options.body ? JSON.stringify(options.body) : undefined, cache: 'no-store' }), d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const error = Error(d.error || `Catalog API ${r.status}`);
     error.status = r.status;
@@ -506,11 +524,50 @@ function createFloat() {
 // record or endpoint of the view take the next free spots outward.
 let context = null, unavailable = false, notice = '';
 const viewIds = Object.keys(views);
-const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
-const viewIcons = { market: 'store', consumption: 'receipt', products: 'package', earnings: 'coins', resources: 'server', api: 'code' };
+const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, credits: hexPalette.slate, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
+const viewIcons = { market: 'store', consumption: 'receipt', products: 'package', credits: 'coins', earnings: 'coins', resources: 'server', api: 'code' };
 const page = $('#field'), shown = {};
 const current = () => views[location.hash.slice(1)] ? location.hash.slice(1) : 'market';
 const node = (tag, className, text) => { const item = document.createElement(tag); if (className) item.className = className; if (text != null) item.textContent = text; return item; };
+
+async function runOperation(operation) {
+  if (!token()) return startLogin();
+  const dialog = node('dialog', 'operation-dialog'), form = node('form', 'operation-form');
+  form.method = 'dialog';
+  form.append(node('h2', null, `${operation.method} ${operation.path}`), node('p', 'card-body', operation.description));
+  const inputs = new Map();
+  for (const [name, label, type = 'text'] of [...(operation.pathFields || []), ...(operation.fields || [])]) {
+    const field = node('label', 'operation-field'); field.append(node('span', null, label));
+    const input = type === 'json' ? node('textarea') : node('input');
+    input.name = name;
+    if (type !== 'json') input.type = type;
+    if (type === 'json') input.placeholder = '{}';
+    field.append(input); form.append(field); inputs.set(name, { input, type });
+  }
+  const result = node('pre', 'operation-result'); result.hidden = true;
+  const actions = node('div', 'operation-actions');
+  const cancel = node('button', null, '取消'); cancel.type = 'button'; cancel.onclick = () => dialog.close();
+  const submit = node('button', 'card-action', '执行'); submit.type = 'submit';
+  actions.append(cancel, submit); form.append(actions, result); dialog.append(form); document.body.append(dialog);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault(); submit.disabled = true; result.hidden = false; result.textContent = '正在执行…';
+    try {
+      let path = operation.path; const body = {};
+      for (const [name, meta] of inputs) {
+        let value = meta.input.value.trim();
+        if (operation.pathFields?.some(([field]) => field === name)) { path = path.replace(`{${name}}`, encodeURIComponent(value)); continue; }
+        if (!value) continue;
+        if (meta.type === 'number') value = Number(value);
+        if (meta.type === 'json') value = JSON.parse(value);
+        body[name] = value;
+      }
+      const data = await request(path, { method: operation.method, body });
+      result.textContent = JSON.stringify(data, null, 2); await loadAll();
+    } catch (error) { result.textContent = error.message; }
+    finally { submit.disabled = false; }
+  });
+  dialog.addEventListener('close', () => dialog.remove()); dialog.showModal();
+}
 
 function setContext(ctx) {
   context = ctx; unavailable = false;
@@ -539,13 +596,13 @@ function serviceCards(items, locked) {
 }
 
 function recordCards(data, title) {
-  const rows = data.items || data.subscriptions || data.ratings || data.allocations || [];
+  const rows = data.items || data.subscriptions || data.ratings || data.allocations || data.wallets || [];
   return rows.map((r) => ({ kicker: title, title: r.name || r.serviceRef || r.id || '记录', facts: [['状态', String(r.status || r.lifecycle || r.amount || 'active')]] }));
 }
 
 const apiCards = () => [
   { kicker: 'Catalog BFF', title: API, body: views.api[2], span: 'full' },
-  ...endpoints.map(([method, path, description]) => ({ method, title: path, body: description, span: 'half' })),
+  ...endpoints.map((operation) => ({ method: operation.method, title: operation.path, body: operation.description, span: 'half', action: operation.method !== 'GET' ? ['图形化操作', () => runOperation(operation)] : null })),
   ...(token() ? [{ title: '清除会话', body: '退出 Catalog，不影响 User Hub。', action: ['清除会话', () => { sessionStorage.removeItem(KEY); setContext(null); loadAll(); }], span: 'half' }] : []),
 ];
 

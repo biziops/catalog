@@ -182,3 +182,12 @@ body { background: transparent; }
 .card-action { --cut: 10px; align-self: flex-start; min-height: 32px; margin-top: 8px; padding: 0 20px; border: 0; background: var(--region-tint, var(--hex-tint)); color: #fff; font-size: 12px; font-weight: 600; clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% 50%, calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 50%); }
 .card-action:hover { filter: brightness(1.08); }
 .card-action:focus-visible { outline: none; background: var(--ink); color: var(--bg); }
+.operation-dialog { width: min(100% - 32px, 640px); max-height: min(90vh, 760px); overflow: auto; padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); }
+.operation-dialog::backdrop { background: rgb(15 23 42 / .55); }
+.operation-form { display: grid; gap: 14px; }
+.operation-form h2, .operation-form p { margin: 0; }
+.operation-field { display: grid; gap: 6px; color: var(--ink-2); font-size: 13px; font-weight: 500; }
+.operation-field input, .operation-field textarea { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+.operation-field textarea { min-height: 100px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.operation-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.operation-result { max-height: 260px; overflow: auto; margin: 0; padding: 12px; background: var(--bg); white-space: pre-wrap; }

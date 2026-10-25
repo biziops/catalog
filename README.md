@@ -11,6 +11,20 @@ For Bifurcate, the BFF signs the verified active organization with
 `BIFURCATE_TENANT_CONTEXT_SECRET`; browser tenant headers are ignored. Mutations additionally use
 the server-only `BIFURCATE_WRITE_TOKEN`.
 
+## Database HTTP boundaries
+
+Plain database resources and RPCs are published through PostgREST by database domain:
+
+- `https://db-ro.re8ch.com/auth` and `https://db-rw.re8ch.com/auth` target `re8ch_identity`.
+- `https://db-ro.re8ch.com/payment` and `https://db-rw.re8ch.com/payment` target the Billing `payment_api` schema.
+- `https://db-ro.re8ch.com/commerce` and `https://db-rw.re8ch.com/commerce` target the Billing `commerce_api` schema.
+
+Identity owns sessions, users, memberships, and the active organization. Payments, orders,
+wallets, Credit top-ups, usage charges, and supplier earnings remain in `re8ch_billing`; they must
+not be copied into Identity. Browser access to a database route requires a user-scoped JWT/RLS
+contract for that PostgREST instance. Service-role tokens stay server-side in the Catalog BFF.
+Credit top-ups are purchase/ledger activity and are deliberately separate from supplier earnings.
+
 ## Runtime identity contract
 
 Configure `IDENTITY_USER_URL` for the User Hub/GoTrue `/user` endpoint and
