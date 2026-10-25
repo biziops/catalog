@@ -24,7 +24,7 @@ type Config struct {
 	BifurcateURL, ConnecToolURL, AmongClustersURL     string
 	BifurcateTenantContextSecret, BifurcateWriteToken string
 	QuoteFinishToken                                  string
-	CatalogOrigin                                     string
+	AllowedOrigins                                    []string
 }
 
 type Server struct {
@@ -59,7 +59,7 @@ func ConfigFromEnv() Config {
 		BifurcateURL:     os.Getenv("BIFURCATE_URL"), ConnecToolURL: os.Getenv("CONNECTOOL_URL"), AmongClustersURL: os.Getenv("AMONG_CLUSTERS_URL"),
 		BifurcateTenantContextSecret: os.Getenv("BIFURCATE_TENANT_CONTEXT_SECRET"), BifurcateWriteToken: os.Getenv("BIFURCATE_WRITE_TOKEN"),
 		QuoteFinishToken: os.Getenv("BILLING_USAGE_TOKEN"),
-		CatalogOrigin:    env("CATALOG_ORIGIN", "https://catalog.re8ch.com"),
+		AllowedOrigins:   splitOrigins(env("CATALOG_ORIGINS", "https://catalog.re8ch.com,https://auth.re8ch.com")),
 	}
 }
 
@@ -82,7 +82,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /catalog/v1/usage", s.readView("billing_catalog_usage"))
 	mux.HandleFunc("GET /catalog/v1/earnings", s.readView("billing_catalog_earnings"))
 	mux.Handle("/", s.static)
-	return security(mux, s.cfg.CatalogOrigin)
+	return security(mux, s.cfg.AllowedOrigins)
 }
 
 func env(name, fallback string) string {
@@ -92,19 +92,37 @@ func env(name, fallback string) string {
 	return fallback
 }
 
-func security(next http.Handler, allowedOrigin string) http.Handler {
+func splitOrigins(value string) []string {
+	var origins []string
+	for _, origin := range strings.Split(value, ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	return origins
+}
+
+func security(next http.Handler, allowedOrigins []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' https://api.re8ch.com; style-src 'self' 'unsafe-inline'")
-		if r.Header.Get("Origin") == allowedOrigin {
-			w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+		origin := r.Header.Get("Origin")
+		allowed := false
+		for _, candidate := range allowedOrigins {
+			if origin == candidate {
+				allowed = true
+				break
+			}
+		}
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
 			w.Header().Set("Vary", "Origin")
 		}
 		if r.Method == http.MethodOptions {
-			if r.Header.Get("Origin") != allowedOrigin {
+			if !allowed {
 				write(w, 403, map[string]string{"error": "origin denied"})
 				return
 			}
