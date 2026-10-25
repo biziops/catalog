@@ -5,6 +5,7 @@ const views = {
   market: ['服务市场', '/services', '浏览组织可购买的服务，查看计量与价格。'],
   consumption: ['我的消费', '/subscriptions', '当前组织的订阅与权益。'],
   products: ['我的产品', '/services', '组织签发的商品、价格版本与发布状态。'],
+  credits: ['Credits', '/credits', 'Credit 余额、充值与消费流水；不计入供应商收益。'],
   earnings: ['供应商收入', '/earnings', '供应商收入、平台费与退款。'],
   resources: ['外援资源', '/resources', '组织拥有的算力、MCP 工具与集群入口。'],
   api: ['API 契约', null, '静态页面只调用 Catalog BFF；Billing 负责权威结算。'],
@@ -28,6 +29,7 @@ const endpoints = [
   { method: 'POST', path: '/quotes/{quoteId}/confirm', description: '确认报价并创建 entitlement', pathFields: [['quoteId', '报价 ID']] },
   { method: 'GET', path: '/subscriptions', description: '消费组织的订阅与权益' },
   { method: 'GET', path: '/usage', description: '逐项用量与 Credit 扣款' },
+  { method: 'GET', path: '/credits', description: 'Credit 钱包；充值与供应商收益分账' },
   { method: 'GET', path: '/earnings', description: '供应商收益、平台费与退款；不包含 Credit 充值' },
 ];
 // Lucide-style outline icons, inlined so the page needs no third-party script under its CSP.
@@ -522,8 +524,8 @@ function createFloat() {
 // record or endpoint of the view take the next free spots outward.
 let context = null, unavailable = false, notice = '';
 const viewIds = Object.keys(views);
-const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
-const viewIcons = { market: 'store', consumption: 'receipt', products: 'package', earnings: 'coins', resources: 'server', api: 'code' };
+const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, credits: hexPalette.slate, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
+const viewIcons = { market: 'store', consumption: 'receipt', products: 'package', credits: 'coins', earnings: 'coins', resources: 'server', api: 'code' };
 const page = $('#field'), shown = {};
 const current = () => views[location.hash.slice(1)] ? location.hash.slice(1) : 'market';
 const node = (tag, className, text) => { const item = document.createElement(tag); if (className) item.className = className; if (text != null) item.textContent = text; return item; };
@@ -594,7 +596,7 @@ function serviceCards(items, locked) {
 }
 
 function recordCards(data, title) {
-  const rows = data.items || data.subscriptions || data.ratings || data.allocations || [];
+  const rows = data.items || data.subscriptions || data.ratings || data.allocations || data.wallets || [];
   return rows.map((r) => ({ kicker: title, title: r.name || r.serviceRef || r.id || '记录', facts: [['状态', String(r.status || r.lifecycle || r.amount || 'active')]] }));
 }
 

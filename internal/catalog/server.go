@@ -81,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /catalog/v1/subscriptions", s.readView("billing_catalog_subscriptions"))
 	mux.HandleFunc("GET /catalog/v1/usage", s.readView("billing_catalog_usage"))
 	mux.HandleFunc("GET /catalog/v1/earnings", s.readView("billing_catalog_earnings"))
+	mux.HandleFunc("GET /catalog/v1/credits", s.readActorView("billing_wallets"))
 	mux.Handle("/", s.static)
 	return security(mux, s.cfg.AllowedOrigins)
 }
@@ -556,6 +557,17 @@ func (s *Server) readView(name string) http.HandlerFunc {
 		}
 		p := merge(actorPayload(ctx), map[string]any{"p_tenant": ctx.ActiveTenantRef})
 		status, data := s.rpc(r, false, name, p)
+		relay(w, status, data)
+	}
+}
+
+func (s *Server) readActorView(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, ok := requireContext(s, w, r)
+		if !ok {
+			return
+		}
+		status, data := s.rpc(r, false, name, actorPayload(ctx))
 		relay(w, status, data)
 	}
 }
