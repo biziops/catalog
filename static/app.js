@@ -1,10 +1,11 @@
-const API = 'https://api.re8ch.com/catalog/v1', AUTH = 'https://auth.re8ch.com/auth/v1';
+const DATA_RO = 'https://db-ro.re8ch.com/catalog/v1', DATA_RW = 'https://db-rw.re8ch.com/catalog/v1', AUTH = 'https://auth.re8ch.com/auth/v1';
 const OAUTH_CLIENT_ID = '78b8cdcf-444a-43c1-aa22-c7947046e481';
 const KEY = 're8ch.catalog.access-token', PKCE_KEY = 're8ch.catalog.pkce';
 const views = {
   market: ['服务市场', '/services', '浏览组织可购买的服务，查看计量与价格。'],
   consumption: ['我的消费', '/subscriptions', '当前组织的订阅与权益。'],
   products: ['我的产品', '/services', '组织签发的商品、价格版本与发布状态。'],
+  credits: ['Credits', '/credits', 'Credit 余额、充值与消费流水；不计入供应商收益。'],
   earnings: ['供应商收入', '/earnings', '供应商收入、平台费与退款。'],
   resources: ['外援资源', '/resources', '组织拥有的算力、MCP 工具与集群入口。'],
   api: ['API 契约', null, '静态页面只调用 Catalog BFF；Billing 负责权威结算。'],
@@ -15,7 +16,22 @@ const preview = [
   { name: 'AmongClusters', kind: '集群与设备', description: '登记 Kubernetes 集群和 SSH 设备能力；平台不保存凭据、不执行 SSH。', meter: 'resource_hour' },
 ];
 const providers = { bifurcate: ['Bifurcate', '外援算力'], connectool: ['ConnecTool', 'AI 工具'], among_clusters: ['AmongClusters', '集群与设备'] };
-const endpoints = [['GET', '/context', '当前用户、active organization 与成员角色'], ['GET', '/services', '市场和组织签发的商品'], ['POST', '/services', '创建组织商品'], ['PATCH', '/services/{serviceRef}', '更新商品草稿'], ['POST', '/services/{serviceRef}/prices', '发布不可变价格版本'], ['POST', '/services/{serviceRef}/dependencies', '声明 requires、bundles 或 recommends'], ['POST', '/services/{serviceRef}/publish', '健康校验后发布商品'], ['GET · POST', '/resources', '读取或登记外援资源'], ['POST', '/quotes', '冻结价格并预留 Credits'], ['POST', '/quotes/{quoteId}/confirm', '确认报价并创建 entitlement'], ['GET', '/subscriptions', '消费组织的订阅与权益'], ['GET', '/usage', '逐项用量、计价与扣款'], ['GET', '/earnings', '供应商收入、平台费与退款']];
+const endpoints = [
+  { method: 'GET', path: '/context', description: '当前用户、active organization 与成员角色' },
+  { method: 'GET', path: '/services', description: '市场和组织签发的商品' },
+  { method: 'POST', path: '/services', description: '创建组织商品', fields: [['serviceRef', '商品编号'], ['name', '商品名称'], ['description', '商品说明'], ['endpointRef', '交付端点'], ['pricingMode', '计价模式']] },
+  { method: 'PATCH', path: '/services/{serviceRef}', description: '更新商品草稿', pathFields: [['serviceRef', '商品编号']], fields: [['name', '商品名称'], ['description', '商品说明'], ['endpointRef', '交付端点'], ['pricingMode', '计价模式'], ['lifecycle', '生命周期']] },
+  { method: 'POST', path: '/services/{serviceRef}/prices', description: '发布不可变价格版本', pathFields: [['serviceRef', '商品编号']], fields: [['fixedAmountMinor', '固定价格（最小货币单位）', 'number'], ['sourceRef', '价格来源']] },
+  { method: 'POST', path: '/services/{serviceRef}/dependencies', description: '声明商品依赖', pathFields: [['serviceRef', '商品编号']], fields: [['dependencyServiceRef', '依赖商品编号'], ['relationship', '关系：requires / bundles / recommends']] },
+  { method: 'POST', path: '/services/{serviceRef}/publish', description: '健康校验后发布商品', pathFields: [['serviceRef', '商品编号']] },
+  { method: 'POST', path: '/resources', description: '登记外援资源', fields: [['providerKind', '提供方'], ['spec', '资源规格（JSON）', 'json']] },
+  { method: 'POST', path: '/quotes', description: '冻结价格并预留 Credits', fields: [['accountId', 'Credit 账户 ID'], ['serviceRef', '商品编号'], ['scopeHash', '交付范围哈希'], ['expiresAt', '过期时间'], ['idempotencyKey', '幂等键']] },
+  { method: 'POST', path: '/quotes/{quoteId}/confirm', description: '确认报价并创建 entitlement', pathFields: [['quoteId', '报价 ID']] },
+  { method: 'GET', path: '/subscriptions', description: '消费组织的订阅与权益' },
+  { method: 'GET', path: '/usage', description: '逐项用量与 Credit 扣款' },
+  { method: 'GET', path: '/credits', description: 'Credit 钱包；充值与供应商收益分账' },
+  { method: 'GET', path: '/earnings', description: '供应商收益、平台费与退款；不包含 Credit 充值' },
+];
 // Lucide-style outline icons, inlined so the page needs no third-party script under its CSP.
 const icons = {
   store: '<path d="M3 9.5 4.6 4h14.8L21 9.5"/><path d="M3 9.5h18v1a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v7h14v-7"/><path d="M10 20v-4h4v4"/>',
@@ -34,9 +50,12 @@ const esc = v => { const d = document.createElement('div'); d.textContent = Stri
 const initials = name => { const words = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/); return (words.length > 1 ? words.map(w => [...w][0]).join('') : [...words[0]].slice(0, 2).join('')).slice(0, 2).toUpperCase() || '?'; };
 let hive = null;
 
-async function request(path) {
+async function request(path, options = {}) {
   if (!token()) throw Error('AUTH_REQUIRED');
-  const r = await fetch(API + path, { headers: { Authorization: `Bearer ${token()}` }, cache: 'no-store' }), d = await r.json().catch(() => ({}));
+  const method = options.method || 'GET', headers = { Authorization: `Bearer ${token()}` };
+  if (options.body) headers['Content-Type'] = 'application/json';
+  const base = method === 'GET' || method === 'HEAD' ? DATA_RO : DATA_RW;
+  const r = await fetch(base + path, { method, headers, body: options.body ? JSON.stringify(options.body) : undefined, cache: 'no-store' }), d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const error = Error(d.error || `Catalog API ${r.status}`);
     error.status = r.status;
@@ -348,7 +367,12 @@ function createNest(stage, root, options = {}) {
   let cam = { x: 0, y: 0, z: 1 }, focus = root, tween = null, queued = 0;
   const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
   const ring = (k) => { if (!k) return [[0, 0]]; const out = []; let q = -k, r = k; for (const [dq, dr] of AXES) for (let i = 0; i < k; i++) { out.push([q, r]); q += dq; r += dr; } return out; };
-  const at = (q, r) => [S3 * (q + r / 2), 1.5 * r];
+  // Flat-top cells (options.flat) turn the whole lattice by 30 degrees.
+  const FLAT = !!options.flat;
+  const at = FLAT ? (q, r) => [1.5 * q, S3 * (r + q / 2)] : (q, r) => [S3 * (q + r / 2), 1.5 * r];
+  const half = (R) => (FLAT ? [R, S3 / 2 * R] : [S3 / 2 * R, R]);
+  const within = (n, top) => { for (let c = n; c; c = c.parent) if (c === top) return true; return false; };
+  const TRI = options.shape === 'tri';
   const START = -2.4;
   const order = (k) => ring(k).sort((a, b) => { const angle = ([q, r]) => { const [x, y] = at(q, r); return (Math.atan2(y, x) - START + 4 * Math.PI) % (2 * Math.PI); }; return angle(a) - angle(b); });
 
@@ -389,7 +413,105 @@ function createNest(stage, root, options = {}) {
     }
     return null;
   }
+  // Radial (options.radial): the root's own cell in the centre, its children in a ring
+  // around it, and each child's children fanned outward from its outer side, three to a
+  // ring. A fanned child keeps its label; its children sit outside it, not inside.
+  const FAN = [[], [[0, 1.36]], [[-30, 1.4], [30, 1.4]], [[-45, 1.45], [0, 1.36], [45, 1.45]],
+    [[-45, 1.45], [0, 1.36], [45, 1.45], [22.5, 2.25]], [[-45, 1.45], [0, 1.36], [45, 1.45], [-22.5, 2.25], [22.5, 2.25]]];
+  const SUB = 0.46, D = S3 + 0.1;
+  function bounds(cells) {
+    const xs = cells.flatMap(([x, , r]) => [x - half(r)[0], x + half(r)[0]]), ys = cells.flatMap(([, y, r]) => [y - half(r)[1], y + half(r)[1]]);
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    return [(x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2];
+  }
+  function radial(n) {
+    const all = [[0, 0, 1]], ring1 = [[0, 0, 1]];
+    n.kids.filter((kid) => !kid.removed).forEach((kid, i) => {
+      const a = (kid.angle ?? i * 60 - 90) * Math.PI / 180, subs = kid.kids.filter((sub) => !sub.removed), slots = FAN[Math.min(subs.length, FAN.length - 1)];
+      kid.x = D * Math.cos(a); kid.y = D * Math.sin(a); kid.rho = 1; kid.fan = subs.slice(0, slots.length);
+      const own = [[kid.x, kid.y, 1]];
+      kid.fan.forEach((sub, j) => {
+        const [turn, d] = slots[j], b = a + turn * Math.PI / 180;
+        sub.x = kid.x + d * Math.cos(b); sub.y = kid.y + d * Math.sin(b); sub.rho = SUB; own.push([sub.x, sub.y, SUB]);
+        layout(sub);
+      });
+      kid.box = bounds(own); ring1.push(own[0]); all.push(...own);
+    });
+    n.cell = 1; n.box = bounds(all); n.boxCore = bounds(ring1);
+    n.rho = 1.2 * Math.max(n.box[2], n.box[3]);
+    // Two outer rings of the same lattice stay as quiet blank cells behind the fans.
+    n.ghosts = [2, 3].flatMap(ring).map(([q, r]) => { const [x, y] = at(q, r); return [x * D / S3, y * D / S3, 1]; });
+  }
+  // Triangles (options.shape 'tri', Catalog): one triangular lattice. The root is six dark
+  // triangles merged into a hexagon, the areas are the six triangles on its edges (a
+  // six-pointed star), and each area's children take the small triangles (half the side)
+  // nearest its tip, so a fan grows outward in rows of 3, 5, 7. A child opens into its own
+  // children by splitting its triangle into smaller ones, its label in the middle one.
+  const corners = ({ x, y, tri: { up, side } }) => {
+    const h = side * S3 / 2, top = y - (up ? 2 : 1) * h / 3, bottom = top + h;
+    return up ? [[x, top], [x - side / 2, bottom], [x + side / 2, bottom]] : [[x - side / 2, top], [x + side / 2, top], [x, bottom]];
+  };
+  const inside = ([px, py], [[ax, ay], [bx, by], [cx, cy]]) => {
+    const d = (x1, y1, x2, y2, x3, y3) => (x1 - x3) * (y2 - y3) - (x2 - x3) * (y1 - y3);
+    const s1 = d(px, py, ax, ay, bx, by), s2 = d(px, py, bx, by, cx, cy), s3 = d(px, py, cx, cy, ax, ay);
+    return !((s1 < 0 || s2 < 0 || s3 < 0) && (s1 > 0 || s2 > 0 || s3 > 0));
+  };
+  const span = (points) => {
+    const xs = points.map(([x]) => x), ys = points.map(([, y]) => y), [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    return [(x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2];
+  };
+  // Lattice triangle in row j, column k, for a given side; up when j + k is even.
+  const cellAt = (j, k, side) => { const up = (((j + k) % 2) + 2) % 2 === 0; return { x: k * side / 2, y: (j + (up ? 2 : 1) / 3) * side * S3 / 2, tri: { up, side } }; };
+  const STAR = { '-90': [-2, 0], '-30': [-1, 2], 30: [0, 2], 90: [1, 0], 150: [0, -2], 210: [-1, -2] };
+  function triRadial(n) {
+    const hexagon = Array.from({ length: 6 }, (_, i) => [2 * Math.cos(i * Math.PI / 3), 2 * Math.sin(i * Math.PI / 3)]);
+    const inHexagon = ([x, y]) => Math.abs(y) <= S3 + 1e-6 && S3 * Math.abs(x) + Math.abs(y) <= 2 * S3 + 1e-6;
+    const points = n.kids.filter((kid) => !kid.removed).map((kid, i) => {
+      const angle = kid.angle ?? i * 60 - 90, [J, K] = STAR[angle], a = angle * Math.PI / 180;
+      Object.assign(kid, cellAt(J, K, 2)); kid.rho = 2 / S3;
+      kid.tip = [2 * S3 * Math.cos(a), 2 * S3 * Math.sin(a)]; kid.out = [Math.cos(a), Math.sin(a)]; kid.spots = [];
+      return kid;
+    });
+    const inStar = (p) => inHexagon(p) || points.some((pt) => inside(p, corners(pt)));
+    for (let j = -14; j < 14; j++) for (let k = -18; k <= 18; k++) {
+      const c = cellAt(j, k, 1);
+      if (Math.hypot(c.x, c.y) > 8 || inStar([c.x, c.y])) continue;
+      const near = points.reduce((best, pt) => (Math.hypot(c.x - pt.tip[0], c.y - pt.tip[1]) < Math.hypot(c.x - best.tip[0], c.y - best.tip[1]) ? pt : best), points[0]);
+      near?.spots.push(c);
+    }
+    const preview = [];
+    for (const pt of points) {
+      const [ox, oy] = [pt.tip[0] + 0.4 * pt.out[0], pt.tip[1] + 0.4 * pt.out[1]];
+      pt.spots.sort((a, b) => Math.hypot(a.x - ox, a.y - oy) - Math.hypot(b.x - ox, b.y - oy));
+      pt.fan = pt.kids.filter((kid) => !kid.removed).slice(0, pt.spots.length);
+      pt.fan.forEach((kid, i) => { Object.assign(kid, pt.spots[i]); kid.rho = 1 / S3; kid.box = span(corners(kid)); layout(kid); });
+      pt.box = span([...corners(pt), ...pt.fan.flatMap(corners)]);
+      preview.push(...corners(pt), ...pt.fan.slice(0, options.fanPreview || Infinity).flatMap(corners));
+    }
+    n.x = 0; n.y = 0; n.cell = 2; n.box = span([...hexagon, ...preview]); n.boxCore = span([...hexagon, ...points.flatMap(corners)]);
+    n.rho = 1.2 * Math.max(n.box[2], n.box[3]);
+    const taken = (c) => inStar([c.x, c.y]);
+    n.ghosts = [];
+    for (let J = -5; J <= 4; J++) for (let K = -8; K <= 8; K++) { const c = cellAt(J, K, 2); if (Math.hypot(c.x, c.y) < 6.6 && !taken(c)) n.ghosts.push([c.x, c.y, 2 / S3, c.tri]); }
+  }
+  function triSplit(n) {
+    const kids = n.kids.filter((kid) => !kid.removed);
+    if (!kids.length) return;
+    let s = 2; while (s * s - 1 < kids.length) s++;
+    const { up, side } = n.tri, sub = side / s, h = sub * S3 / 2, top = n.y - 2 * side * S3 / 6, cells = [];
+    for (let r = 0; r < s; r++) for (let i = 0; i <= 2 * r; i++) {
+      const cellUp = i % 2 === 0, y = top + r * h + (cellUp ? 2 : 1) * h / 3;
+      cells.push({ x: n.x + (i - r) * sub / 2, y: up ? y : 2 * n.y - y, tri: { up: up ? cellUp : !cellUp, side: sub } });
+    }
+    cells.sort((a, b) => Math.hypot(a.x - n.x, a.y - n.y) - Math.hypot(b.x - n.x, b.y - n.y));
+    const [core, ...rest] = cells;
+    n.cell = sub / S3; n.coreAt = core;
+    kids.forEach((kid, i) => { Object.assign(kid, rest[i]); kid.rho = sub / S3; kid.box = span(corners(kid)); triSplit(kid); });
+    n.ghosts = rest.slice(kids.length).map((c) => [c.x, c.y, sub / S3, c.tri]);
+  }
   function layout(n) {
+    if (TRI) return n === root ? triRadial(n) : triSplit(n);
+    if (n === root && options.radial) return radial(n);
     const kids = n.kids.filter((kid) => !kid.removed);
     if (!kids.length) return;
     // Size 2 is honoured only when it costs no extra ring; a cramped parent shrinks everyone else otherwise.
@@ -437,40 +559,56 @@ function createNest(stage, root, options = {}) {
     el.setAttribute('aria-label', [n.label, n.num, n.sub].filter(Boolean).join('，') || n.id);
   }
 
-  function place(el, sx, sy, R, tint, alpha) {
+  // shape: undefined for the lattice's own hexagon, 'up' or 'down' for a triangle (sx, sy
+  // is its centroid; its text room counts as a smaller radius), 'hex' for a flat hexagon.
+  function place(el, sx, sy, R, tint, alpha, shape) {
     el.hidden = false;
-    const w = S3 * R, h = 2 * R;
+    let [w, h] = half(R).map((v) => 2 * v), top = sy - h / 2, room = R;
+    if (shape === 'up' || shape === 'down') { w = R * S3; h = w * S3 / 2; top = sy - (shape === 'up' ? 2 : 1) * h / 3; room = R * 0.7; }
+    else if (shape === 'hex') { w = 2 * R; h = S3 * R; top = sy - h / 2; }
+    if (shape) el.dataset.shape = shape;
     // Property by property, so a strict style-src CSP (Catalog) still allows it.
-    Object.assign(el.style, { left: `${(sx - w / 2).toFixed(1)}px`, top: `${(sy - h / 2).toFixed(1)}px`, width: `${w.toFixed(1)}px`, height: `${h.toFixed(1)}px`, opacity: alpha.toFixed(3) });
-    el.style.setProperty('--tint', tint); el.style.setProperty('--R', `${R.toFixed(1)}px`);
-    el.dataset.lod = R < 18 ? 0 : R < 34 ? 1 : R < 62 ? 2 : 3;
-    el.tabIndex = R < 34 || alpha < 0.5 ? -1 : 0;
+    Object.assign(el.style, { left: `${(sx - w / 2).toFixed(1)}px`, top: `${top.toFixed(1)}px`, width: `${w.toFixed(1)}px`, height: `${h.toFixed(1)}px`, opacity: alpha.toFixed(3) });
+    el.style.setProperty('--tint', tint); el.style.setProperty('--R', `${room.toFixed(1)}px`);
+    el.dataset.lod = room < 18 ? 0 : room < 34 ? 1 : room < 62 ? 2 : 3;
+    el.tabIndex = room < 34 || alpha < 0.5 ? -1 : 0;
   }
+  const shapeOf = (n) => (n.tri ? (n.tri.up ? 'up' : 'down') : TRI && n === root ? 'hex' : undefined);
 
   function draw() {
     queued = 0;
-    const W = stage.clientWidth, H = stage.clientHeight, seen = new Set(), shownHosts = new Set();
+    const W = stage.clientWidth, H = stage.clientHeight, seen = new Set(), shownHosts = new Set(), wide = W >= (options.narrow || 560);
     const visit = (n, tint, alpha) => {
       if (n.removed) return;
       const R = n.rho * cam.z, sx = (n.x - cam.x) * cam.z + W / 2, sy = (n.y - cam.y) * cam.z + H / 2;
-      if (R < MIN || sx + R < 0 || sx - R > W || sy + R < 0 || sy - R > H) return;
+      // A fanned cell's children lie outside it, so it is never culled for being off screen.
+      if (R < MIN || (!n.fan && (sx + R < 0 || sx - R > W || sy + R < 0 || sy - R > H))) return;
       tint = n.tint || tint;
-      const open = n.kids.some((k) => !k.removed) ? smooth((R - OPEN) / (OPEN * 0.6)) : 0;
+      // Fanned cells keep their labels; their children open only once focused.
+      const open = !n.fan && (!n.parent?.fan || within(focus, n)) && n.kids.some((k) => !k.removed) ? smooth((R - OPEN) / (OPEN * 0.6)) : 0;
       const el = element(n.id, n, false); seen.add(n.id);
-      place(el, sx, sy, R, tint, alpha);
-      el.classList.toggle('is-open', open > 0.5); el.classList.toggle('is-focus', n === focus);
+      place(el, sx, sy, R, tint, alpha, shapeOf(n));
+      el.classList.toggle('is-open', open > 0.5); el.classList.toggle('is-focus', n === focus); el.classList.toggle('is-fan', !!n.fan);
+      // A focused area spreads its whole fan; otherwise a wide stage previews its first
+      // few (options.fanPreview) and a narrow one none.
+      if (n.fan) {
+        const count = within(focus, n) ? n.fan.length : wide ? Math.min(n.fan.length, options.fanPreview || Infinity) : 0, show = smooth((R - 36) / 24);
+        if (show > 0) n.fan.slice(0, count).forEach((kid) => visit(kid, tint, alpha * show));
+      }
       el.style.setProperty('--open', open.toFixed(3));
       // Children fade in only once the parent's own label has mostly faded out.
       const inner = smooth((open - 0.35) / 0.65);
       if (inner > 0) {
-        n.ghosts.forEach(([gx, gy, rho], i) => {
+        n.ghosts.forEach(([gx, gy, rho, tri], i) => {
           const key = `${n.id}~ghost${i}`; let ghost = ghosts.get(key);
           if (!ghost) { ghost = document.createElement('span'); ghost.className = 'nest-ghost'; ghost.setAttribute('aria-hidden', 'true'); layer.prepend(ghost); ghosts.set(key, ghost); }
-          place(ghost, (gx - cam.x) * cam.z + W / 2, (gy - cam.y) * cam.z + H / 2, rho * cam.z, tint, alpha * inner);
+          place(ghost, (gx - cam.x) * cam.z + W / 2, (gy - cam.y) * cam.z + H / 2, rho * cam.z, tint, alpha * inner, tri && (tri.up ? 'up' : 'down'));
           ghost.removeAttribute('tabindex'); seen.add(key);
         });
         const core = element(n.id + '~core', n, true); seen.add(n.id + '~core');
-        place(core, sx, sy, n.cell * cam.z, tint, alpha * inner);
+        const at = n.coreAt || n;
+        place(core, (at.x - cam.x) * cam.z + W / 2, (at.y - cam.y) * cam.z + H / 2, n.cell * cam.z, tint, alpha * inner, n.coreAt ? shapeOf(n.coreAt) : shapeOf(n));
+        core.classList.toggle('is-root', n === root);
         n.kids.forEach((kid) => visit(kid, tint, alpha * inner));
       }
       if (n.host) {
@@ -494,9 +632,10 @@ function createNest(stage, root, options = {}) {
 
   function fit(n) {
     const W = stage.clientWidth, H = stage.clientHeight, pad = options.pad || 64;
-    let R = Math.min(W / S3 - 8, (H - pad) / 2) * 0.98;
-    if (n.host && options.hostRadius) R = options.hostRadius(W, H);
-    return { x: n.x, y: n.y + (options.lift || 0) / (R / n.rho), z: R / n.rho };
+    if (n.host && options.hostRadius) { const z = options.hostRadius(W, H) / n.rho; return { x: n.x, y: n.y + (options.lift || 0) / z, z }; }
+    const [cx, cy, hw, hh] = (n === root && W < (options.narrow || 560) ? n.boxCore : n.box) || [n.x, n.y, ...half(n.rho)];
+    const z = Math.min((W / 2 - 8) / hw, (H - pad) / 2 / hh) * 0.98;
+    return { x: cx, y: cy + (options.lift || 0) / z, z };
   }
   function animate(to, ms = 700) {
     const from = { ...cam }, start = performance.now(), zooming = Math.abs(Math.log(to.z / from.z)) > 0.01;
@@ -519,7 +658,8 @@ function createNest(stage, root, options = {}) {
     if (glide) animate(to); else { cam = to; draw(); }
   }
 
-  // Pointer: tap focuses, drag pans, wheel and pinch zoom.
+  // Pointer: tap focuses, drag pans, pinch (or ctrl + wheel) zooms; a plain wheel scrolls the
+  // page unless options.wheelZooms.
   const pointers = new Map(); let moved = false, pinch = null;
   stage.addEventListener('pointerdown', (event) => {
     if (event.target.closest('input, textarea, select, .nest-hosts')) return;
@@ -543,7 +683,7 @@ function createNest(stage, root, options = {}) {
     const wx = cam.x + px / cam.z, wy = cam.y + py / cam.z;
     cam = { x: wx - px / z, y: wy - py / z, z }; request();
   }
-  stage.addEventListener('wheel', (event) => { if (event.target.closest('.nest-hosts')) return; event.preventDefault(); cancelAnimationFrame(tween); zoomAt(event.clientX, event.clientY, Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015))); }, { passive: false });
+  stage.addEventListener('wheel', (event) => { if ((!event.ctrlKey && !options.wheelZooms) || event.target.closest('.nest-hosts')) return; event.preventDefault(); cancelAnimationFrame(tween); zoomAt(event.clientX, event.clientY, Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015))); }, { passive: false });
   layer.addEventListener('click', (event) => {
     if (moved) return;
     const el = event.target.closest('.nest-cell'); if (!el || el.classList.contains('nest-slot')) return;
@@ -559,7 +699,8 @@ function createNest(stage, root, options = {}) {
   });
   new ResizeObserver(() => go(focus, false)).observe(stage);
 
-  function relayout(n = root) { index(n, n.parent, n.depth || 0); layout(n); request(); }
+  // Data can reshape a radial or triangular root, so the camera follows the new extent.
+  function relayout(n = root) { index(n, n.parent, n.depth || 0); layout(n); if (TRI || options.radial) animate(fit(focus), 300); else request(); }
   index(root, null, 0); root.x = 0; root.y = 0; root.rho = 1000; layout(root);
   return {
     nodes, go, relayout, refresh: (n) => { const el = els.get(n.id), core = els.get(n.id + '~core'); if (el) fill(el, n); if (core) fill(core, n); request(); },
@@ -572,10 +713,54 @@ function createNest(stage, root, options = {}) {
 // cells, and each view holds its services or records as smaller cells, down to facts.
 let context = null, unavailable = false;
 const viewIds = Object.keys(views);
-const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
-const viewIcons = { market: 'store', consumption: 'receipt', products: 'package', earnings: 'coins', resources: 'server', api: 'code' };
-const tree = { id: 'catalog', glyph: 'R8', label: 'RE8CH Catalog', kids: viewIds.map(id => ({ id, view: id, label: views[id][0], sub: views[id][2], icon: viewIcons[id], kids: [] })) };
+const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, credits: hexPalette.slate, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
+const viewIcons = { market: 'store', consumption: 'receipt', products: 'package', credits: 'coins', earnings: 'coins', resources: 'server', api: 'code' };
+// Six points of the star, by angle (0 is right, 90 is down). Credits sits inside 我的消费.
+const viewAngles = { market: -90, consumption: -30, resources: 30, api: 90, earnings: 150, products: 210 };
+const viewNode = id => ({ id, view: id, label: views[id][0], sub: views[id][2], icon: viewIcons[id], kids: [] });
+const credits = viewNode('credits');
+const tree = { id: 'catalog', glyph: 'R8', label: 'RE8CH Catalog', kids: Object.keys(viewAngles).map(id => ({ ...viewNode(id), angle: viewAngles[id] })) };
 const trail = $('#trail');
+
+async function runOperation(operation) {
+  if (!token()) return startLogin();
+  const node = (tag, className, text) => { const item = document.createElement(tag); if (className) item.className = className; if (text != null) item.textContent = text; return item; };
+  const dialog = node('dialog', 'operation-dialog'), form = node('form', 'operation-form');
+  form.method = 'dialog';
+  form.append(node('h2', null, `${operation.method} ${operation.path}`), node('p', 'card-body', operation.description));
+  const inputs = new Map();
+  for (const [name, label, type = 'text'] of [...(operation.pathFields || []), ...(operation.fields || [])]) {
+    const field = node('label', 'operation-field'); field.append(node('span', null, label));
+    const input = type === 'json' ? node('textarea') : node('input');
+    input.name = name;
+    if (type !== 'json') input.type = type;
+    if (type === 'json') input.placeholder = '{}';
+    field.append(input); form.append(field); inputs.set(name, { input, type });
+  }
+  const result = node('pre', 'operation-result'); result.hidden = true;
+  const actions = node('div', 'operation-actions');
+  const cancel = node('button', null, '取消'); cancel.type = 'button'; cancel.onclick = () => dialog.close();
+  const submit = node('button', 'card-action', '执行'); submit.type = 'submit';
+  actions.append(cancel, submit); form.append(actions, result); dialog.append(form); document.body.append(dialog);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault(); submit.disabled = true; result.hidden = false; result.textContent = '正在执行…';
+    try {
+      let path = operation.path; const body = {};
+      for (const [name, meta] of inputs) {
+        let value = meta.input.value.trim();
+        if (operation.pathFields?.some(([field]) => field === name)) { path = path.replace(`{${name}}`, encodeURIComponent(value)); continue; }
+        if (!value) continue;
+        if (meta.type === 'number') value = Number(value);
+        if (meta.type === 'json') value = JSON.parse(value);
+        body[name] = value;
+      }
+      const data = await request(path, { method: operation.method, body });
+      result.textContent = JSON.stringify(data, null, 2); await loadAll();
+    } catch (error) { result.textContent = error.message; }
+    finally { submit.disabled = false; }
+  });
+  dialog.addEventListener('close', () => dialog.remove()); dialog.showModal();
+}
 
 function setContext(ctx) {
   context = ctx; unavailable = false;
@@ -619,19 +804,21 @@ function serviceCells(view, items, locked) {
 }
 
 function recordCells(view, data, title) {
-  const rows = data.items || data.subscriptions || data.ratings || data.allocations || [];
+  const rows = data.items || data.subscriptions || data.ratings || data.allocations || data.wallets || [];
   return rows.map((r, i) => ({ id: `${view}-${i}`, glyph: initials(r.name || r.serviceRef || title), label: r.name || r.serviceRef || r.id || '记录', sub: String(r.status || r.lifecycle || r.amount || 'active') }));
 }
 
 const apiCells = () => [
-  fact('api-base', 'Catalog BFF', API, { size: 2 }),
-  ...endpoints.map(([method, path, description], i) => fact(`api-${i}`, path, description, { glyph: method, method: true })),
+  fact('api-base', 'Catalog 数据域', `${DATA_RO} · ${DATA_RW}`, { size: 2 }),
+  ...endpoints.map((operation, i) => fact(`api-${i}`, operation.path, operation.description, { glyph: operation.method, method: true, ...(operation.method !== 'GET' ? { act: () => runOperation(operation) } : {}) })),
   ...(token() ? [fact('api-clear', '清除会话', '退出 Catalog，不影响 User Hub', { act: () => { sessionStorage.removeItem(KEY); setContext(null); loadAll(); } })] : []),
 ];
 
+const viewOf = id => (id === 'credits' ? credits : hive.nodes.get(id));
 function fill(view, kids, sub) {
-  const node = hive.nodes.get(view);
+  const node = viewOf(view);
   node.kids = kids.length ? kids : [fact(`${view}-empty`, '尚无数据', '该组织还没有此类记录。', { off: true })];
+  if (view === 'consumption') node.kids.push(credits);
   node.sub = sub ?? views[view][2];
   hive.relayout(); hive.refresh(node);
 }
@@ -643,7 +830,7 @@ async function load(view) {
     if (view === 'market' || view === 'products' || view === 'resources') return fill(view, serviceCells(view, preview, true), '示例服务，仅展示产品形态');
     return fill(view, [login(`${view}-login`)], '登录后查看');
   }
-  hive.nodes.get(view).sub = '正在读取组织数据…'; hive.refresh(hive.nodes.get(view));
+  viewOf(view).sub = '正在读取组织数据…'; hive.refresh(viewOf(view));
   try {
     const d = await request(path);
     if (view === 'market' || view === 'products') fill(view, serviceCells(view, d.items || []));
@@ -661,7 +848,7 @@ async function load(view) {
 const loadAll = () => Promise.all(viewIds.map(load));
 
 function retint() {
-  for (const node of tree.kids) node.tint = hexAppearance.palette === 'spectrum' ? viewHues[node.id] : 'var(--hex-tint)';
+  for (const node of [...tree.kids, credits]) node.tint = hexAppearance.palette === 'spectrum' ? viewHues[node.id] : 'var(--hex-tint)';
   hive?.refreshAll();
 }
 
@@ -718,7 +905,7 @@ async function finishLogin() {
 }
 hexFloat = createFloat();
 hive = createNest($('#hive'), tree, {
-  tint: 'var(--hex-tint)', lift: 6, pad: 72,
+  tint: 'var(--hex-tint)', lift: 6, pad: 56, shape: 'tri', fanPreview: 3, wheelZooms: true,
   onCreate(cell, n) { cell.classList.toggle('is-method', !!n.method); if (n.icon) { const glyph = cell.querySelector('.nest-glyph'); glyph.innerHTML = icon(n.icon); glyph.hidden = false; } },
   onFocus: showTrail,
   onLeaf(n) { if (n.act) n.act(); else hive.go(n); return false; },

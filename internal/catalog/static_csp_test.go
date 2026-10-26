@@ -24,9 +24,9 @@ func TestStaticCSPAllowsFrontendOrigins(t *testing.T) {
 		t.Fatal("static/_headers has no connect-src directive")
 	}
 	allowed := strings.Fields(string(directive[1]))
-	bases := regexp.MustCompile(`(?:API|AUTH) = '([^']+)'`).FindAllSubmatch(app, -1)
-	if len(bases) != 2 {
-		t.Fatalf("expected API and AUTH bases in static/app.js, found %d", len(bases))
+	bases := regexp.MustCompile(`(?:DATA_RO|DATA_RW|AUTH) = '([^']+)'`).FindAllSubmatch(app, -1)
+	if len(bases) != 3 {
+		t.Fatalf("expected database read/write and auth bases in static/app.js, found %d", len(bases))
 	}
 	for _, base := range bases {
 		u, err := url.Parse(string(base[1]))

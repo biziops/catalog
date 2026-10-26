@@ -93,7 +93,8 @@ svg.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentCol
 
 /* Background lattice: the same honeycomb, faint, behind every page. */
 body { background: transparent; }
-body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--line-strong); opacity: calc(var(--hex-field) * .7); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M0 -16.17 14 -8.08 14 8.08 0 16.17 -14 8.08 -14 -8.08ZM28 -16.17 42 -8.08 42 8.08 28 16.17 14 8.08 14 -8.08ZM14 8.08 28 16.17 28 32.33 14 40.41 0 32.33 0 16.17ZM0 32.33 14 40.41 14 56.58 0 64.66 -14 56.58 -14 40.41ZM28 32.33 42 40.41 42 56.58 28 64.66 14 56.58 14 40.41Z' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 28px 48.5px repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M0 -16.17 14 -8.08 14 8.08 0 16.17 -14 8.08 -14 -8.08ZM28 -16.17 42 -8.08 42 8.08 28 16.17 14 8.08 14 -8.08ZM14 8.08 28 16.17 28 32.33 14 40.41 0 32.33 0 16.17ZM0 32.33 14 40.41 14 56.58 0 64.66 -14 56.58 -14 40.41ZM28 32.33 42 40.41 42 56.58 28 64.66 14 56.58 14 40.41Z' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 28px 48.5px repeat; }
+/* Catalog's lattice is triangular: User Hub's honeycomb with the triangle as its base shape. */
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--line-strong); opacity: calc(var(--hex-field) * .7); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M0 0H28M0 24.25H28M0 0 28 48.5M28 0 0 48.5' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 28px 48.5px repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M0 0H28M0 24.25H28M0 0 28 48.5M28 0 0 48.5' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 28px 48.5px repeat; }
 
 /* Appearance tuner. */
 .hex-tuner-trigger { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 40; display: grid; place-items: center; width: 48px; height: 55px; padding: 0; border: 0; clip-path: var(--hex-clip); background: var(--hex-tint); color: #fff; transition: transform var(--dur-med) var(--ease-out); }
@@ -163,6 +164,29 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 .nest-core { --a: calc(var(--hex-alpha) + .14); background: var(--tint); }
 .nest-core::before { inset: 2.5px; }
 .nest-core > span { opacity: 1; }
+/* Triangle cells (createNest shape 'tri'): text sits in the wide part of each triangle. */
+.nest-cell[data-shape="up"], .nest-ghost[data-shape="up"] { --hex-clip: polygon(50% 0, 100% 100%, 0 100%); }
+.nest-cell[data-shape="down"], .nest-ghost[data-shape="down"] { --hex-clip: polygon(0 0, 100% 0, 50% 100%); }
+.nest-cell[data-shape="hex"], .nest-ghost[data-shape="hex"] { --hex-clip: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); }
+.nest-cell[data-shape="up"] { padding: calc(var(--R) * .8) calc(var(--R) * .5) calc(var(--R) * .1); }
+.nest-cell[data-shape="down"] { padding: calc(var(--R) * .1) calc(var(--R) * .5) calc(var(--R) * .8); }
+.nest-cell[data-shape]::before { inset: 2px; }
+.nest-cell[data-shape] .nest-sub { -webkit-line-clamp: 1; line-clamp: 1; }
+.nest-cell.is-fan[data-shape="up"] { padding-inline: calc(var(--R) * .7); }
+.nest-cell.is-fan[data-shape="down"] { padding-inline: calc(var(--R) * .7); }
+.nest-cell.is-fan .nest-glyph { font-size: 1.6em; }
+.nest-cell.is-fan .nest-label { font-size: 1.1em; }
+/* The organization: six dark triangles merged into a hexagon, their seams left showing. */
+.nest-core.is-root { background: transparent; color: #f8fafc; padding: 0 calc(var(--R) * .45); }
+.nest-core.is-root::before { inset: 0; background:
+  linear-gradient(0deg, transparent calc(50% - .75px), rgb(248 250 252 / .16) 50%, transparent calc(50% + .75px)),
+  linear-gradient(60deg, transparent calc(50% - .75px), rgb(248 250 252 / .16) 50%, transparent calc(50% + .75px)),
+  linear-gradient(120deg, transparent calc(50% - .75px), rgb(248 250 252 / .16) 50%, transparent calc(50% + .75px)),
+  color-mix(in srgb, var(--hex-tint) 28%, #1e293b); }
+.nest-core.is-root .nest-glyph { color: #f8fafc; font-size: 1.7em; }
+.nest-core.is-root .nest-label { font-size: 1.2em; }
+.nest-core.is-root .nest-sub { color: rgb(248 250 252 / .72); }
+.nest-ghost[data-shape] { background: color-mix(in srgb, var(--tint) calc(var(--hex-alpha) * 25% + 1%), transparent); transform: scale(.96); }
 @media (hover: hover) and (pointer: fine) { .nest-cell:not(.is-open):hover { --a: calc(var(--hex-alpha) + .12); } }
 .nest-cell:focus-visible { outline: none; background: var(--ink); }
 .nest-cell:focus-visible::before { inset: 3px; }
@@ -186,3 +210,15 @@ body { overflow: hidden; }
 .hex-tuner { --cut: 18px; isolation: isolate; background: var(--line-strong); clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% 50%, calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 50%); padding-inline: 40px; }
 .hex-tuner::before { content: ""; position: absolute; inset: 1px; z-index: -1; background: var(--surface); clip-path: inherit; }
 .nest-cell.is-method .nest-glyph { font-size: .95em; letter-spacing: .02em; }
+.card-action { --cut: 10px; min-height: 32px; padding: 0 20px; border: 0; background: var(--hex-tint); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% 50%, calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 50%); }
+.card-action:hover { filter: brightness(1.08); }
+.card-action:focus-visible { outline: none; background: var(--ink); color: var(--bg); }
+.operation-dialog { width: min(100% - 32px, 640px); max-height: min(90vh, 760px); overflow: auto; padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); }
+.operation-dialog::backdrop { background: rgb(15 23 42 / .55); }
+.operation-form { display: grid; gap: 14px; }
+.operation-form h2, .operation-form p { margin: 0; }
+.operation-field { display: grid; gap: 6px; color: var(--ink-2); font-size: 13px; font-weight: 500; }
+.operation-field input, .operation-field textarea { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+.operation-field textarea { min-height: 100px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.operation-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.operation-result { max-height: 260px; overflow: auto; margin: 0; padding: 12px; background: var(--bg); white-space: pre-wrap; }

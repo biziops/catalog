@@ -141,6 +141,26 @@ func TestMutationRequiresJSON(t *testing.T) {
 	}
 }
 
+func TestCORSAllowsCatalogAndUserHubOnly(t *testing.T) {
+	s := New(Config{AllowedOrigins: []string{"https://catalog.re8ch.com", "https://auth.re8ch.com"}}, http.NotFoundHandler())
+	for _, origin := range []string{"https://catalog.re8ch.com", "https://auth.re8ch.com"} {
+		r := httptest.NewRequest(http.MethodOptions, "/catalog/v1/earnings", nil)
+		r.Header.Set("Origin", origin)
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusNoContent || w.Header().Get("Access-Control-Allow-Origin") != origin {
+			t.Fatalf("origin %s rejected: %d %q", origin, w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+		}
+	}
+	r := httptest.NewRequest(http.MethodOptions, "/catalog/v1/earnings", nil)
+	r.Header.Set("Origin", "https://attacker.example")
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden || w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("untrusted origin allowed: %d %q", w.Code, w.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
 func TestFinishQuoteForwardsExplicitOutcome(t *testing.T) {
 	user := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, `{"id":"00000000-0000-4000-8000-000000000001"}`)

@@ -15,11 +15,16 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
     outputs:
       artifact-digest: ${{ steps.artifact.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
 
       - name: Validate static website
         run: |
@@ -50,7 +55,7 @@ jobs:
   verify-production:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
     environment:
       name: production
       url: https://catalog.re8ch.com
@@ -100,7 +105,7 @@ jobs:
   report-production:
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [build, verify-production]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
     permissions:
       contents: read
       pull-requests: write
