@@ -93,6 +93,8 @@ svg.icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentCol
 
 /* Background lattice: the same honeycomb, faint, behind every page. */
 body { background: transparent; }
+/* Catalog's lattice is triangular: User Hub's honeycomb with the triangle as its base shape. */
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--line-strong); opacity: calc(var(--hex-field) * .7); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M0 0H28M0 24.25H28M0 0 28 48.5M28 0 0 48.5' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 28px 48.5px repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M0 0H28M0 24.25H28M0 0 28 48.5M28 0 0 48.5' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0 / 28px 48.5px repeat; }
 
 /* Appearance tuner. */
 .hex-tuner-trigger { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 40; display: grid; place-items: center; width: 48px; height: 55px; padding: 0; border: 0; clip-path: var(--hex-clip); background: var(--hex-tint); color: #fff; transition: transform var(--dur-med) var(--ease-out); }
@@ -128,7 +130,17 @@ body { background: transparent; }
 .hex-tuner-reset { justify-self: start; }
 @keyframes hex-arrive { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .hex-comb[data-hex-ready] > .hex, .hex, .hex-tuner, .hex-tuner-trigger { transition: none !important; animation: none !important; } }
-@media print { .field-lattice, .float-bubbles, .hex-tuner, .hex-tuner-trigger { display: none; } }
+@media print { body::before, .float-bubbles, .hex-tuner, .hex-tuner-trigger { display: none; } }
+/* Hive: the whole page is one nested honeycomb (createNest in app.js). Only colour and
+   spacing group its cells: an opened cell leaves no outline or wash behind. */
+.float-bubbles { position: fixed; left: 0; top: 0; z-index: 0; pointer-events: none; }
+.hive-stage { position: fixed; left: 0; right: 0; bottom: 0; top: 0; z-index: 1; overflow: hidden; touch-action: none; cursor: grab; }
+.hive-stage.is-dragging { cursor: grabbing; }
+.hive-trail { position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 2; display: flex; gap: 6px; max-width: calc(100% - 32px); margin: 0; transform: translateX(-50%); overflow: hidden; color: var(--muted); font-size: 12px; white-space: nowrap; pointer-events: none; }
+.hive-trail span { color: var(--ink-2); font-weight: 600; }
+.hive-trail i { font-style: normal; }
+.nest-layer, .nest-hosts { position: absolute; inset: 0; pointer-events: none; }
+.nest-cell {
   --tint: var(--hex-tint); --a: var(--hex-alpha); --open: 0;
   position: absolute; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(var(--R) * .03);
   min-width: 0; padding: 0 calc(var(--R) * .2); border: 0; margin: 0; color: var(--ink); font: inherit; text-align: center; cursor: pointer; pointer-events: auto;
@@ -136,50 +148,69 @@ body { background: transparent; }
   clip-path: var(--hex-clip); isolation: isolate;
   background: color-mix(in srgb, var(--tint) calc(var(--hex-edge) * 100%), var(--line));
 }
+.nest-cell::before { content: ""; position: absolute; inset: 1.5px; z-index: -1; clip-path: var(--hex-clip); background: color-mix(in srgb, var(--tint) calc(var(--a) * 100%), var(--surface)); transition: background-color var(--dur-med) var(--ease-standard); }
+.nest-cell > span { max-width: 100%; opacity: calc(1 - var(--open)); overflow-wrap: anywhere; }
+.nest-cell.is-open, .nest-cell.is-open::before { background: transparent !important; }
+.nest-cell.is-open { pointer-events: none; }
+.nest-ghost { position: absolute; z-index: 0; clip-path: var(--hex-clip); pointer-events: none; background: color-mix(in srgb, var(--tint) calc(var(--hex-alpha) * 50% + 2%), transparent); transform: scale(.94); }
+.nest-cell.is-open > span { visibility: hidden; }
+.nest-glyph { display: grid; place-items: center; white-space: nowrap; font-weight: 700; font-size: 1.35em; line-height: 1; color: var(--tint); }
+.nest-glyph svg { width: 1.2em; height: 1.2em; }
+.nest-label { font-weight: 600; }
+.nest-num { font-weight: 600; font-size: 1.15em; font-variant-numeric: tabular-nums; color: var(--tint); }
+.nest-sub { font-size: .85em; color: var(--muted); font-variant-numeric: tabular-nums; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.nest-cell[data-lod="0"] > span, .nest-cell[data-lod="1"] > span:not(.nest-glyph), .nest-cell[data-lod="2"] > .nest-sub { display: none; }
+.nest-cell[data-lod="1"] .nest-glyph[hidden] + .nest-label { display: block; }
+.nest-core { --a: calc(var(--hex-alpha) + .14); background: var(--tint); }
+.nest-core::before { inset: 2.5px; }
+.nest-core > span { opacity: 1; }
+/* Triangle cells (createNest shape 'tri'): text sits in the wide part of each triangle. */
+.nest-cell[data-shape="up"], .nest-ghost[data-shape="up"] { --hex-clip: polygon(50% 0, 100% 100%, 0 100%); }
+.nest-cell[data-shape="down"], .nest-ghost[data-shape="down"] { --hex-clip: polygon(0 0, 100% 0, 50% 100%); }
+.nest-cell[data-shape="hex"], .nest-ghost[data-shape="hex"] { --hex-clip: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%); }
+.nest-cell[data-shape="up"] { padding: calc(var(--R) * .8) calc(var(--R) * .5) calc(var(--R) * .1); }
+.nest-cell[data-shape="down"] { padding: calc(var(--R) * .1) calc(var(--R) * .5) calc(var(--R) * .8); }
+.nest-cell[data-shape]::before { inset: 2px; }
+.nest-cell[data-shape] .nest-sub { -webkit-line-clamp: 1; line-clamp: 1; }
+.nest-cell.is-fan[data-shape="up"] { padding-inline: calc(var(--R) * .7); }
+.nest-cell.is-fan[data-shape="down"] { padding-inline: calc(var(--R) * .7); }
+.nest-cell.is-fan .nest-glyph { font-size: 1.6em; }
+.nest-cell.is-fan .nest-label { font-size: 1.1em; }
+/* The organization: six dark triangles merged into a hexagon, their seams left showing. */
+.nest-core.is-root { background: transparent; color: #f8fafc; padding: 0 calc(var(--R) * .45); }
+.nest-core.is-root::before { inset: 0; background:
+  linear-gradient(0deg, transparent calc(50% - .75px), rgb(248 250 252 / .16) 50%, transparent calc(50% + .75px)),
+  linear-gradient(60deg, transparent calc(50% - .75px), rgb(248 250 252 / .16) 50%, transparent calc(50% + .75px)),
+  linear-gradient(120deg, transparent calc(50% - .75px), rgb(248 250 252 / .16) 50%, transparent calc(50% + .75px)),
+  color-mix(in srgb, var(--hex-tint) 28%, #1e293b); }
+.nest-core.is-root .nest-glyph { color: #f8fafc; font-size: 1.7em; }
+.nest-core.is-root .nest-label { font-size: 1.2em; }
+.nest-core.is-root .nest-sub { color: rgb(248 250 252 / .72); }
+.nest-ghost[data-shape] { background: color-mix(in srgb, var(--tint) calc(var(--hex-alpha) * 25% + 1%), transparent); transform: scale(.96); }
+@media (hover: hover) and (pointer: fine) { .nest-cell:not(.is-open):hover { --a: calc(var(--hex-alpha) + .12); } }
+.nest-cell:focus-visible { outline: none; background: var(--ink); }
+.nest-cell:focus-visible::before { inset: 3px; }
+.nest-cell.is-attn:not(.is-open) { background: var(--warn-text); }
+.nest-cell.is-attn :is(.nest-glyph, .nest-num) { color: var(--warn-text); }
+.nest-cell.is-chosen { --a: calc(var(--hex-alpha) + .24); background: var(--tint); }
+.nest-cell.is-chosen .nest-label::after { content: " ✓"; color: var(--tint); }
+.nest-cell.is-swatch { background: var(--tint); }
+.nest-cell.is-swatch::before { background: var(--tint); inset: 0; }
+.nest-cell.is-swatch > span { display: none; }
+.nest-cell.is-swatch.is-chosen::before { inset: calc(var(--R) * .16); background: var(--surface); }
+.nest-cell.is-hosting { justify-content: flex-start; padding-top: calc(var(--R) * .14); background: transparent; }
+.nest-cell.is-hosting::before { inset: 0; background: color-mix(in srgb, var(--tint) calc(var(--hex-alpha) * 60%), transparent); }
+.nest-cell.is-hosting > span { opacity: 1; }
+.nest-cell.is-hosting .nest-sub { display: none; }
+@media (prefers-reduced-motion: reduce) { .nest-cell, .nest-cell::before { transition: none !important; } }
 
+body { overflow: hidden; }
+.nest-cell .nest-glyph svg.icon { width: 1.2em; height: 1.2em; }
+.nest-cell[data-lod="3"] .nest-sub { -webkit-line-clamp: 6; }
 .hex-tuner { --cut: 18px; isolation: isolate; background: var(--line-strong); clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% 50%, calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 50%); padding-inline: 40px; }
 .hex-tuner::before { content: ""; position: absolute; inset: 1px; z-index: -1; background: var(--surface); clip-path: inherit; }
-/* Field: the page is one honeycomb lattice (createField in app.js). Each region
-   sits on the merged patch of cells it claims; the patch, drawn in the lattice,
-   is its surface, so regions carry no box of their own. */
-:root { --field-r: 18px; }
-@media (max-width: 599px) {
-  :root { --field-r: 12px; }
-  .catalog-view a { font-size: 13px; white-space: nowrap; }
-  .catalog-view a svg { display: none; }
-}
-.field-core.catalog-heading { align-items: center; text-align: center; }
-.field-core.catalog-heading h2 { font-size: 28px; }
-.float-bubbles { position: fixed; left: 0; top: 0; z-index: -1; pointer-events: none; }
-.field-lattice { position: absolute; left: 0; top: 0; z-index: -1; display: block; overflow: visible; pointer-events: none; color: var(--line-strong); }
-.field-grid { fill: none; stroke: currentColor; stroke-width: 1; opacity: calc(var(--hex-field) * .9); }
-.field-region { --tint: var(--region-tint, var(--hex-tint)); }
-.field-fill { fill: color-mix(in srgb, var(--tint) calc(var(--hex-alpha) * 100% + 4%), var(--surface)); fill-opacity: .82; }
-.field-edge { fill: none; stroke: color-mix(in srgb, var(--tint) calc(var(--hex-edge) * 100%), var(--line-strong)); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-.field-region.is-active .field-fill { fill: color-mix(in srgb, var(--tint) calc(var(--hex-alpha) * 100% + 16%), var(--surface)); fill-opacity: 1; }
-.field-region.is-active .field-edge { stroke: var(--tint); stroke-width: 2.5; }
-.field-region.is-attn .field-edge { stroke: var(--warn-text); stroke-width: 2.5; }
-.field-page { position: relative; display: block; }
-.field-block { box-sizing: border-box; margin: 0; padding: 2px 4px; }
-.field-block h1 { margin: 0 0 2px; font-size: 20px; font-weight: 700; }
-.field-block h2 { margin: 0 0 2px; font-size: 22px; font-weight: 600; }
-.field-block h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.field-block p { margin: 0; color: var(--muted); line-height: 1.55; }
-.catalog-head { display: grid; align-content: center; gap: 6px; }
-.catalog-head .card-action { justify-self: start; }
-.catalog-heading { display: flex; flex-direction: column; justify-content: center; }
-.catalog-view { display: flex; }
-.catalog-view a { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--ink-2); font-weight: 500; text-align: center; }
-.catalog-view a[aria-current="page"] { color: var(--ink); font-weight: 600; }
-.catalog-view a:focus-visible { outline-offset: 8px; }
-.catalog-card { display: flex; flex-direction: column; gap: 4px; }
-.card-kicker { font-size: 12px; }
-.card-method { margin-right: 8px; color: var(--region-tint, var(--accent-text)); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
-.card-body { font-size: 13px; }
-.card-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 6px 0 0; font-size: 12px; }
-.card-facts dt { color: var(--muted); }
-.card-facts dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
-.card-action { --cut: 10px; align-self: flex-start; min-height: 32px; margin-top: 8px; padding: 0 20px; border: 0; background: var(--region-tint, var(--hex-tint)); color: #fff; font-size: 12px; font-weight: 600; clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% 50%, calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 50%); }
+.nest-cell.is-method .nest-glyph { font-size: .95em; letter-spacing: .02em; }
+.card-action { --cut: 10px; min-height: 32px; padding: 0 20px; border: 0; background: var(--hex-tint); color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% 50%, calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 50%); }
 .card-action:hover { filter: brightness(1.08); }
 .card-action:focus-visible { outline: none; background: var(--ink); color: var(--bg); }
 .operation-dialog { width: min(100% - 32px, 640px); max-height: min(90vh, 760px); overflow: auto; padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); }
