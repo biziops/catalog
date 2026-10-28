@@ -31,11 +31,13 @@ jobs:
           test -s static/index.html
           grep -q "RE8CH Catalog" static/index.html
           while IFS= read -r script; do node --check "$script"; done < <(find static -type f -name '*.js' -print)
+          python3 -m py_compile scripts/publish_cos.py
 
       - name: Package the validated website
         run: |
           mkdir -p release
           cp -R static release/static
+          cp scripts/publish_cos.py release/publish_cos.py
           printf '%s\n' "${GITHUB_SHA}" > release/revision
 
       - name: Upload website artifact
@@ -52,9 +54,33 @@ jobs:
           echo "Validated revision: \`${GITHUB_SHA}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "Artifact digest: \`${{ steps.artifact.outputs.artifact-digest }}\`" >> "$GITHUB_STEP_SUMMARY"
 
-  verify-production:
+  # Same protected runner and tccli profile as User Hub; credentials never leave it.
+  publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
+    runs-on: [self-hosted, macOS, ARM64, macmini-a1]
+    environment:
+      name: production
+      url: https://catalog.re8ch.com
+    timeout-minutes: 10
+    steps:
+      - name: Download validated website artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: catalog-static-${{ github.sha }}
+          path: release
+
+      - name: Verify artifact revision
+        run: test "$(cat release/revision)" = "${GITHUB_SHA}"
+
+      - name: Publish artifact to the EdgeOne COS origin
+        run: |
+          python3 -c 'import qcloud_cos'
+          python3 release/publish_cos.py --profile default --source release/static --domain catalog.re8ch.com
+
+  verify-production:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [build, publish]
     runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
     environment:
       name: production
@@ -104,7 +130,7 @@ jobs:
 
   report-production:
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [build, verify-production]
+    needs: [build, publish, verify-production]
     runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
     permissions:
       contents: read
@@ -114,7 +140,7 @@ jobs:
         env:
           ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
           BUILD_RESULT: ${{ needs.build.result }}
-          DEPLOY_RESULT: ${{ needs.verify-production.result }}
+          DEPLOY_RESULT: ${{ needs.publish.result == 'success' && needs.verify-production.result || needs.publish.result }}
           GH_TOKEN: ${{ github.token }}
           PUBLIC_URL: https://catalog.re8ch.com
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
