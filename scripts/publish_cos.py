@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""Publish static/ to the COS bucket behind catalog.re8ch.com and purge EdgeOne.
-
-Runs on the protected RE8CH runner that holds a tccli credential profile, the
-same path User Hub uses. The bucket is the COS origin EdgeOne already serves
-for the domain, so the release follows the provider's own configuration
-instead of a second copy of it.
-"""
+"""Publish static/ to the COS bucket behind catalog.re8ch.com and purge EdgeOne."""
 
 import argparse
 import json
 import mimetypes
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -56,7 +51,14 @@ def main() -> None:
     zone_id, bucket, region = edge_origin(args.profile, args.domain)
     print(f"{args.domain}: EdgeOne zone {zone_id}, COS origin {bucket} ({region})")
 
-    credentials = json.loads((Path.home() / ".tccli" / f"{args.profile}.credential").read_text())
+    secret_id = os.environ.get("TENCENT_COS_SECRET_ID", "")
+    secret_key = os.environ.get("TENCENT_COS_SECRET_KEY", "")
+    if bool(secret_id) != bool(secret_key):
+        raise SystemExit("both COS credential environment variables are required")
+    if secret_id:
+        credentials = {"secretId": secret_id, "secretKey": secret_key}
+    else:
+        credentials = json.loads((Path.home() / ".tccli" / f"{args.profile}.credential").read_text())
     client = CosS3Client(CosConfig(Region=region, SecretId=credentials["secretId"], SecretKey=credentials["secretKey"], Token=credentials.get("token")))
 
     files = sorted(path for path in args.source.rglob("*") if path.is_file() and path.name not in SKIP and not any(part.startswith(".") for part in path.relative_to(args.source).parts))
