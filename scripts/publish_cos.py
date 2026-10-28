@@ -18,7 +18,12 @@ COS_ORIGIN = re.compile(r"^(?P<bucket>[a-z0-9-]+-\d+)\.cos(?:-website)?\.(?P<reg
 
 
 def tccli(profile: str, action: str, **params) -> dict:
-    args = ["tccli", "teo", action, "--profile", profile]
+    args = ["tccli", "teo", action]
+    # An explicit profile overrides Tencent Cloud's environment credentials.
+    # CI supplies short-lived credentials through the environment; local
+    # operators can still use their configured profile.
+    if not (os.environ.get("TENCENTCLOUD_SECRET_ID") and os.environ.get("TENCENTCLOUD_SECRET_KEY")):
+        args += ["--profile", profile]
     for name, value in params.items():
         args += [f"--{name}", value if isinstance(value, str) else json.dumps(value)]
     return json.loads(subprocess.run(args, check=True, capture_output=True, text=True).stdout)
