@@ -5,6 +5,7 @@ const views = {
   market: ['服务市场', '/services', '浏览组织可购买的服务，查看计量与价格。'],
   consumption: ['我的消费', '/subscriptions', '当前组织的订阅与权益。'],
   products: ['我的产品', '/services', '组织签发的商品、价格版本与发布状态。'],
+  billed: ['已计费服务', '/billed-services', '平台已纳入计费的服务、计量与示范单价；仅试算展示，不扣款。'],
   credits: ['Credits', '/credits', 'Credit 余额、充值与消费流水；不计入供应商收益。'],
   earnings: ['供应商收入', '/earnings', '供应商收入、平台费与退款。'],
   resources: ['外援资源', '/resources', '组织拥有的算力、MCP 工具与集群入口。'],
@@ -19,6 +20,7 @@ const providers = { bifurcate: ['Bifurcate', '外援算力'], connectool: ['Conn
 const endpoints = [
   { method: 'GET', path: '/context', description: '当前用户、active organization 与成员角色' },
   { method: 'GET', path: '/services', description: '市场和组织签发的商品' },
+  { method: 'GET', path: '/billed-services', description: '已纳入计费的平台服务、计量与示范费率表' },
   { method: 'POST', path: '/services', description: '创建组织商品', fields: [['serviceRef', '商品编号'], ['name', '商品名称'], ['description', '商品说明'], ['endpointRef', '交付端点'], ['pricingMode', '计价模式']] },
   { method: 'PATCH', path: '/services/{serviceRef}', description: '更新商品草稿', pathFields: [['serviceRef', '商品编号']], fields: [['name', '商品名称'], ['description', '商品说明'], ['endpointRef', '交付端点'], ['pricingMode', '计价模式'], ['lifecycle', '生命周期']] },
   { method: 'POST', path: '/services/{serviceRef}/prices', description: '发布不可变价格版本', pathFields: [['serviceRef', '商品编号']], fields: [['fixedAmountMinor', '固定价格（最小货币单位）', 'number'], ['sourceRef', '价格来源']] },
@@ -713,12 +715,12 @@ function createNest(stage, root, options = {}) {
 // cells, and each view holds its services or records as smaller cells, down to facts.
 let context = null, unavailable = false;
 const viewIds = Object.keys(views);
-const viewHues = { market: hexPalette.accent, consumption: hexPalette.teal, products: hexPalette.green, credits: hexPalette.slate, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
-const viewIcons = { market: 'store', consumption: 'receipt', products: 'package', credits: 'coins', earnings: 'coins', resources: 'server', api: 'code' };
+const viewHues = { market: hexPalette.accent, billed: hexPalette.green, consumption: hexPalette.teal, products: hexPalette.green, credits: hexPalette.slate, earnings: hexPalette.amber, resources: hexPalette.violet, api: hexPalette.rose };
+const viewIcons = { market: 'store', billed: 'receipt', consumption: 'receipt', products: 'package', credits: 'coins', earnings: 'coins', resources: 'server', api: 'code' };
 // Six points of the star, by angle (0 is right, 90 is down). Credits sits inside 我的消费.
 const viewAngles = { market: -90, consumption: -30, resources: 30, api: 90, earnings: 150, products: 210 };
 const viewNode = id => ({ id, view: id, label: views[id][0], sub: views[id][2], icon: viewIcons[id], kids: [] });
-const credits = viewNode('credits');
+const credits = viewNode('credits'), billed = viewNode('billed');
 const tree = { id: 'catalog', glyph: 'R8', label: 'RE8CH Catalog', kids: Object.keys(viewAngles).map(id => ({ ...viewNode(id), angle: viewAngles[id] })) };
 const trail = $('#trail');
 
@@ -814,11 +816,12 @@ const apiCells = () => [
   ...(token() ? [fact('api-clear', '清除会话', '退出 Catalog，不影响 User Hub', { act: () => { sessionStorage.removeItem(KEY); setContext(null); loadAll(); } })] : []),
 ];
 
-const viewOf = id => (id === 'credits' ? credits : hive.nodes.get(id));
+const viewOf = id => (id === 'credits' ? credits : id === 'billed' ? billed : hive.nodes.get(id));
 function fill(view, kids, sub) {
   const node = viewOf(view);
   node.kids = kids.length ? kids : [fact(`${view}-empty`, '尚无数据', '该组织还没有此类记录。', { off: true })];
   if (view === 'consumption') node.kids.push(credits);
+  if (view === 'market') node.kids.push(billed);
   node.sub = sub ?? views[view][2];
   hive.relayout(); hive.refresh(node);
 }
@@ -839,6 +842,12 @@ async function load(view) {
       const fallback = (d.providers || []).map(p => ({ name: providers[p]?.[0] || p, kind: providers[p]?.[1] || '外援资源', description: '组织拥有的外援资源入口，凭据保留在提供方。', meter: 'provider-defined', serviceRef: p }));
       fill(view, serviceCells(view, items.length ? items : fallback), items.length ? '当前组织资源' : '资源提供方');
     }
+    else if (view === 'billed') {
+      const mode = d.rateCard?.mode === 'showback' ? '试算（不扣款）' : d.rateCard?.mode || '';
+      fill(view, (d.items || []).map((x, i) => ({ id: `billed-${i}`, glyph: initials(x.name), label: x.name, sub: `${x.meters.filter(m => m.billable).length}/${x.meters.length} 项计费`, kids: x.meters.map((m, j) => fact(`billed-${i}-${j}`, m.meter,
+        m.billable ? `${m.price} ${d.rateCard.currency} / ${m.per} ${m.unit}` : `${m.unit} · 仅观测，不计费`, { chosen: m.billable, off: !m.billable })) })),
+        `费率表 ${d.rateCard?.version || ''} · ${mode}`);
+    }
     else { const cells = recordCells(view, d, title); fill(view, cells, cells.length ? `共 ${cells.length} 条记录` : '暂无记录'); }
   } catch (e) {
     if (sessionRejected(e)) { sessionStorage.removeItem(KEY); setContext(null); loadAll(); }
@@ -848,7 +857,7 @@ async function load(view) {
 const loadAll = () => Promise.all(viewIds.map(load));
 
 function retint() {
-  for (const node of [...tree.kids, credits]) node.tint = hexAppearance.palette === 'spectrum' ? viewHues[node.id] : 'var(--hex-tint)';
+  for (const node of [...tree.kids, credits, billed]) node.tint = hexAppearance.palette === 'spectrum' ? viewHues[node.id] : 'var(--hex-tint)';
   hive?.refreshAll();
 }
 

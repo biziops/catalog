@@ -70,3 +70,12 @@ The Cloudflare Pages project is a separate publication target. Its repository
 integration or deployment credential must be repaired independently before it
 can be treated as release evidence; the production verification intentionally
 does not accept the Pages preview as a substitute for `catalog.re8ch.com`.
+
+## Billed services (demo, showback)
+
+`GET /catalog/v1/billed-services` publishes the platform service classes that carry a rate-card
+entry, grouped by service class with each meter's demo unit price and whether it is charged or
+observation-only. The rate card is owned by `service-backend/platform/apps/tenant-mcp`
+(`rate_card.json`); Catalog only relays `GET {TENANT_MCP_URL}/billing/rate-card` to signed-in
+organization members. The rate card is `status: demo` / `mode: showback`: no Credits are debited.
+Unset `TENANT_MCP_URL` makes the endpoint return 503.
