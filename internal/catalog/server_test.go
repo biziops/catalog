@@ -225,3 +225,38 @@ func TestFinishQuoteRequiresBooleanOutcome(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 }
+
+func TestBilledServicesGroupsRateCardByServiceClass(t *testing.T) {
+	mcp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/billing/rate-card" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		io.WriteString(w, `{"version":"demo-1","status":"demo","mode":"showback","currency":"CNY","rates":[{"serviceClass":"a.v1","meter":"m1","unit":"u","per":1,"price":2,"billable":true},{"serviceClass":"a.v1","meter":"m2","unit":"u","per":1,"price":0,"billable":false},{"serviceClass":"b.v1","meter":"m3","unit":"u","per":1,"price":1,"billable":true}]}`)
+	}))
+	defer mcp.Close()
+	user := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"id":"00000000-0000-4000-8000-000000000001"}`)
+	}))
+	defer user.Close()
+	organizations := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `[{"tenant_ref":"acme","tenant_role":"viewer","tenant_kind":"enterprise","display_name":"Acme","is_active":true}]`)
+	}))
+	defer organizations.Close()
+	s := New(Config{IdentityUserURL: user.URL, IdentityRestURL: organizations.URL, TenantMCPURL: mcp.URL}, http.NotFoundHandler())
+	req := httptest.NewRequest(http.MethodGet, "/catalog/v1/billed-services", nil)
+	req.Header.Set("Authorization", "Bearer user")
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Items []struct {
+			ServiceRef string
+			Meters     []map[string]any
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Items) != 2 || len(out.Items[0].Meters) != 2 {
+		t.Fatalf("unexpected body %s (%v)", rec.Body, err)
+	}
+}

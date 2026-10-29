@@ -24,6 +24,7 @@ type Config struct {
 	BifurcateURL, ConnecToolURL, AmongClustersURL     string
 	BifurcateTenantContextSecret, BifurcateWriteToken string
 	QuoteFinishToken                                  string
+	TenantMCPURL                                      string
 	AllowedOrigins                                    []string
 }
 
@@ -59,6 +60,7 @@ func ConfigFromEnv() Config {
 		BifurcateURL:     os.Getenv("BIFURCATE_URL"), ConnecToolURL: os.Getenv("CONNECTOOL_URL"), AmongClustersURL: os.Getenv("AMONG_CLUSTERS_URL"),
 		BifurcateTenantContextSecret: os.Getenv("BIFURCATE_TENANT_CONTEXT_SECRET"), BifurcateWriteToken: os.Getenv("BIFURCATE_WRITE_TOKEN"),
 		QuoteFinishToken: os.Getenv("BILLING_USAGE_TOKEN"),
+		TenantMCPURL:     strings.TrimRight(os.Getenv("TENANT_MCP_URL"), "/"),
 		AllowedOrigins:   splitOrigins(env("CATALOG_ORIGINS", "https://catalog.re8ch.com,https://auth.re8ch.com")),
 	}
 }
@@ -79,6 +81,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /catalog/v1/quotes/{quoteId}/confirm", s.confirmQuote)
 	mux.HandleFunc("POST /catalog/v1/quotes/{quoteId}/finish", s.finishQuote)
 	mux.HandleFunc("GET /catalog/v1/subscriptions", s.readView("billing_catalog_subscriptions"))
+	mux.HandleFunc("GET /catalog/v1/billed-services", s.billedServices)
 	mux.HandleFunc("GET /catalog/v1/usage", s.readView("billing_catalog_usage"))
 	mux.HandleFunc("GET /catalog/v1/earnings", s.readView("billing_catalog_earnings"))
 	mux.HandleFunc("GET /catalog/v1/credits", s.readActorView("billing_wallets"))
@@ -570,4 +573,57 @@ func (s *Server) readActorView(name string) http.HandlerFunc {
 		status, data := s.rpc(r, false, name, actorPayload(ctx))
 		relay(w, status, data)
 	}
+}
+
+// billedServices lists the platform service classes that carry a rate-card
+// entry. The rate card is owned by tenant-mcp; Catalog only publishes it.
+func (s *Server) billedServices(w http.ResponseWriter, r *http.Request) {
+	if _, ok := requireContext(s, w, r); !ok {
+		return
+	}
+	if s.cfg.TenantMCPURL == "" {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "rate card source not configured"})
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, s.cfg.TenantMCPURL+"/billing/rate-card", nil)
+	if err != nil {
+		write(w, http.StatusServiceUnavailable, map[string]string{"error": "rate card source not configured"})
+		return
+	}
+	resp, err := s.client.Do(req)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		if resp != nil {
+			resp.Body.Close()
+		}
+		write(w, http.StatusBadGateway, map[string]string{"error": "rate card unavailable"})
+		return
+	}
+	defer resp.Body.Close()
+	var card struct {
+		Version, Status, Mode, Currency, Notice string
+		Rates                                   []struct {
+			ServiceClass string  `json:"serviceClass"`
+			Meter        string  `json:"meter"`
+			Unit         string  `json:"unit"`
+			Per          float64 `json:"per"`
+			Price        float64 `json:"price"`
+			Billable     bool    `json:"billable"`
+		} `json:"rates"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&card) != nil {
+		write(w, http.StatusBadGateway, map[string]string{"error": "rate card unavailable"})
+		return
+	}
+	order, groups := []string{}, map[string][]map[string]any{}
+	for _, rate := range card.Rates {
+		if _, seen := groups[rate.ServiceClass]; !seen {
+			order = append(order, rate.ServiceClass)
+		}
+		groups[rate.ServiceClass] = append(groups[rate.ServiceClass], map[string]any{"meter": rate.Meter, "unit": rate.Unit, "per": rate.Per, "price": rate.Price, "billable": rate.Billable})
+	}
+	items := []map[string]any{}
+	for _, class := range order {
+		items = append(items, map[string]any{"serviceRef": class, "name": class, "kind": "平台服务", "meters": groups[class]})
+	}
+	write(w, http.StatusOK, map[string]any{"rateCard": map[string]string{"version": card.Version, "status": card.Status, "mode": card.Mode, "currency": card.Currency, "notice": card.Notice}, "items": items})
 }
