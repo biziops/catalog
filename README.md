@@ -70,3 +70,7 @@ The Cloudflare Pages project is a separate publication target. Its repository
 integration or deployment credential must be repaired independently before it
 can be treated as release evidence; the production verification intentionally
 does not accept the Pages preview as a substitute for `catalog.re8ch.com`.
+
+## Financial workspace
+
+The default route shows published services for a selected verified membership. Switching the view does not mutate the global active organization used by the market. The personal register is available at /#book. Read GET /catalog/v1/context and GET /catalog/v1/credits together. Monetary atoms stay strings until BigInt formatting; never sum different units. The book view shows up to 3,000 recent personal splits and their running balances. Reports follow [account-books](https://github.com/biziops/account-books/tree/main/books/bifurcate-software). Net receipts exclude unattributed costs. The prior marketplace remains available at /?explore.
