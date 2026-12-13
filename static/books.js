@@ -86,6 +86,31 @@
     }
     $('#statement').innerHTML='<p class="note">'+note+'</p>'+(rows.length?table(head,rows):empty(['未找到公开服务','暂无额度分录','暂无资金池现金凭证'][view]));
   }
+  async function resources(panel, tenant){
+    const end=new Date(),start=new Date(end.getTime()-3600000);
+    panel.innerHTML=empty('正在核对资源归属…');
+    try {
+      const [quota,usage]=await Promise.all([
+        ledgerRpc('bifurcate_resource_quotas'),
+        ledgerRpc('bifurcate_resource_usage',{p_start:start.toISOString(),p_end:end.toISOString()})
+      ]);
+      if(!panel.isConnected||tenant!==org)return;
+      const scoped=rows=>rows.filter(x=>x.tenant_ref===tenant);
+      const cells=values=>'<tr>'+values.map(v=>'<td>'+esc(String(v??'—'))+'</td>').join('')+'</tr>';
+      const limits=scoped(quota.items).map(x=>cells([x.resource_ref,x.meter,x.used,x.capacity,x.measurement_unit,date(x.observed_at)]));
+      const amounts=scoped(usage.items).map(x=>cells([x.resource_ref,x.meter,x.quantity,x.measurement_unit]));
+      const cost=scoped(quota.allocations||[]).filter(x=>x.opencost).map(x=>cells([
+        x.namespace,x.opencost.cpuCoreHours,x.opencost.ramByteHours,x.opencost.pvByteHours,date(x.opencost.end)]));
+      panel.innerHTML='<p class="note">监测数据仅供核对，不直接扣款。不同计量口径请勿相加。</p>'+
+        (limits.length?table(['资源','指标','已用','配额','单位','采样时间'],limits):empty('暂无已核实归属的资源配额。'))+
+        '<h3>最近一小时用量</h3>'+(amounts.length?table(['资源','指标','用量','单位'],amounts):empty('此期间暂无已确认的用量。'))+
+        '<h3>OpenCost 分摊</h3>'+(cost.length?table(['命名空间','CPU 核时','内存字节时','存储字节时','截至'],cost):empty('暂无匹配的 OpenCost 数据，成本未知。'));
+    } catch(error){
+      if(!panel.isConnected)return;
+      if(sessionRejected(error))return clear();
+      panel.innerHTML=empty('无法核对用量，请稍后重试。');
+    }
+  }
   function services(items){
     const statements=items.flatMap(s=>s.statements);
     const units=Array.from(new Set(statements.map(x=>x.unit)));
@@ -95,7 +120,8 @@
     $('#panel').innerHTML='<section id="reports"></section><div class="line"><h2>累计结算</h2>'+(units.length?'<select aria-label="结算币种" id="currency">'+options(units.map(u=>[u,u]),currency)+'</select>':'')+'</div>'+
       '<div class="stats">'+metric('净入账',total('net'))+metric('结算收入 · 4110',total('4110'))+metric('退款 · 4910',total('4910'))+metric('平台费净额',total('fee'))+'</div>'+
       '<p class="note">净入账 = 结算收入 − 退款 − 平台费净额。未分摊的设备、网络等成本不计入此处。</p>'+
-      '<div class="line"><h2>公开服务 <span>'+items.length+'</span></h2><input type="search" id="search" placeholder="搜索名称或服务标识" aria-label="搜索服务"></div><div id="rows"></div>';
+      '<div class="line"><h2>公开服务 <span>'+items.length+'</span></h2><input type="search" id="search" placeholder="搜索名称或服务标识" aria-label="搜索服务"></div><div id="rows"></div><div class="line"><h2>组织资源</h2><button id="usage">核对配额与用量</button></div><section id="usage-panel"></section>';
+    $('#usage').onclick=()=>resources($('#usage-panel'),org);
     reports(items);
     if($('#currency')) $('#currency').onchange=e=>{currency=units[e.target.value];render();};
     function list(){
