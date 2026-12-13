@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 420" fill="none">
+<defs>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" stroke="#a1cbb6" stroke-opacity=".19"/></pattern>
+<g id="coin"><path d="M-40 0v11a40 16 0 0 0 80 0V0" fill="#dd6036"/><ellipse rx="40" ry="16" fill="#ffae6c"/><ellipse rx="31" ry="11" stroke="#df6736" stroke-width="2"/></g>
+</defs>
+<circle cx="250" cy="211" r="202" fill="url(#grid)" stroke="#579382" stroke-opacity=".42"/>
+<path d="M58 304 274 389 475 270 250 203Z" fill="#092c29"/>
+<path d="m43 263 181 81 221-112v32L224 376 43 294z" fill="#5ba98d"/>
+<path d="M224 344v32L43 294v-31" fill="#317766"/>
+<path d="m51 243 173 74 214-107v44L224 363 51 287z" fill="#c3d9c8"/>
+<path d="m51 256 173 74 214-107m-387 45 173 74 214-107" stroke="#f6f2d9" stroke-width="4"/>
+<path d="M42 238 256 132l185 78-217 108z" fill="#f7f5db"/>
+<path d="m132 278 217-107M81 232l80 34m-51-48 80 33m-52-47 80 33m-52-47 80 33m-52-47 80 33m-52-47 80 33" stroke="#97b9ab" stroke-width="2"/>
+<path d="m173 276 180-90m-155 101 181-90m-156 101 181-90" stroke="#7caa96" stroke-width="3"/>
+<path d="m100 210 54 22 14-7-54-23z" fill="#ef7842"/>
+<path d="m178 295 16 8v54l-8-11-8 4z" fill="#ff7846"/>
+<g transform="translate(167 44) rotate(-9 88 80)">
+<rect x="6" y="10" width="181" height="126" rx="12" fill="#448c77"/>
+<rect width="181" height="126" rx="12" fill="#caf0d9"/>
+<path d="M20 23h61m-61 10h36" stroke="#418370" stroke-width="5"/>
+<path d="M22 102h139" stroke="#52967e" stroke-width="2"/>
+<path d="M32 99V79m28 20V67m28 32V74m28 25V53" stroke="#20735d" stroke-width="17"/>
+<path d="M144 99V30" stroke="#f57b42" stroke-width="17"/>
+</g>
+<use href="#coin" x="389" y="183"/><use href="#coin" x="389" y="168"/><use href="#coin" x="389" y="153"/>
+<use href="#coin" x="343" y="302"/><use href="#coin" x="343" y="287"/>
+<path d="M90 94v32m-16-16h32m298 210v24m-12-12h24" stroke="#ebf4dd" stroke-width="3"/>
+</svg>

@@ -3,15 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="description" content="RE8CH Catalog：组织产品、AI 工具、外援算力与服务消费控制台。">
+<meta name="description" content="RE8CH Catalog · 浏览组织公开服务、收入与退款，核对个人 GnuCash 账本。">
 <meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b1220" media="(prefers-color-scheme: dark)">
-<title>RE8CH Catalog</title>
+<title>服务与账本 · RE8CH Catalog</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/books.css">
 </head>
-<body>
+<body class="books">
+<div id="workspace">
+<header><div class="wrap bar">
+<a class="brand" href="/"><svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true"><path fill="#ec622f" d="M2 8 18 0l16 8-16 8zM2 13l16 8 16-8v7l-16 8-16-8zm0 12 16 8 16-8v4l-16 7-16-7z"/></svg>biziops <span>Catalog</span></a>
+<nav><a href="#services">组织服务</a><a href="#book">个人账本</a><a href="/?explore">探索市场 ↗</a></nav>
+<button id="session">登录</button></div></header>
+<main class="wrap" id="screen" aria-live="polite">正在核对登录状态…</main>
+<footer class="wrap"><span>biziops · Bifurcate</span><a href="https://github.com/biziops/account-books/tree/main/books/bifurcate-software">查看会计科目 ↗</a></footer>
+</div>
+<a href="/" id="back" hidden>← 服务与账本</a>
 <main class="hive-stage" id="hive" aria-label="RE8CH Catalog"></main>
 <p class="hive-trail" id="trail" aria-live="polite"></p>
-<script src="/app.js" defer></script>
+<script src="/app.js?v=29" defer></script>
+<script src="/books.js" defer></script>
 </body>
 </html>

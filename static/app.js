@@ -881,7 +881,7 @@ async function startLogin() {
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)));
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
   const state = base64url(crypto.getRandomValues(new Uint8Array(24)));
-  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state }));
+  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state, book: location.hash === '#book' }));
   const authorize = new URL(AUTH + '/oauth/authorize');
   authorize.search = new URLSearchParams({ response_type: 'code', client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', scope: 'openid profile', code_challenge: challenge, code_challenge_method: 'S256', state }).toString();
   location.assign(authorize);
@@ -901,8 +901,14 @@ async function finishLogin() {
   });
   const session = await response.json().catch(() => ({}));
   if (!response.ok || !session.access_token) throw Error(session.error_description || 'User Hub 登录失败');
+  if (!session.access_token) throw Error('没有取得有效登录会话');
   sessionStorage.setItem(KEY, session.access_token);
+  if (pending.book) history.replaceState(null, '', '/#book');
 }
+if (new URLSearchParams(location.search).has('explore')) {
+  document.body.className = 'explorer';
+  document.getElementById('workspace').hidden = true;
+  document.getElementById('back').hidden = false;
 hexFloat = createFloat();
 hive = createNest($('#hive'), tree, {
   tint: 'var(--hex-tint)', lift: 6, pad: 56, shape: 'tri', fanPreview: 3, wheelZooms: true,
@@ -918,3 +924,4 @@ new MutationObserver(retint).observe(document.documentElement, { attributes: tru
 setContext(null);
 hive.go(tree, false);
 boot().catch(e => { setContext(null); tree.sub = e.message; hive.refresh(tree); });
+}
