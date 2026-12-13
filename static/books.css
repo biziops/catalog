@@ -81,3 +81,8 @@ body.books{color-scheme:light;overflow:auto;background:#f7f7f3;color:#192e2d;fon
 .books td:first-child,.books th:first-child{min-width:145px;width:145px}
 .books .pair strong{font-size:23px}
 }
+#reports{margin-bottom:2rem}
+.tabs{display:flex;gap:.4rem;flex-wrap:wrap}
+.tabs button[aria-pressed=true]{background:#145947;color:white}
+#statement td:nth-child(2){font-weight:700;font-variant-numeric:tabular-nums}
+#period{max-width:100%;font-size:.85rem}
