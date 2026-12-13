@@ -7,7 +7,7 @@ permissions:
   packages: write
   id-token: write
 env:
-  IMAGE: ghcr.io/re8ch-business/catalog
+  IMAGE: ghcr.io/biziops/catalog
 jobs:
   publish:
     runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
