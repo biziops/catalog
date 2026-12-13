@@ -74,3 +74,7 @@ does not accept the Pages preview as a substitute for `catalog.re8ch.com`.
 ## Financial workspace
 
 The default route shows published services for a selected verified membership. Switching the view does not mutate the global active organization used by the market. The personal register is available at /#book. Read GET /catalog/v1/context and GET /catalog/v1/credits together. Monetary atoms stay strings until BigInt formatting; never sum different units. The book view follows native journal cursors for all personal splits and running balances. Period reports use scoped allocation windows, organization Credit positions and cash pool receipts. Reports follow [account-books](https://github.com/biziops/account-books/tree/main/books/bifurcate-software). Net receipts exclude unattributed costs. The prior marketplace remains available at /?explore.
+
+## Distribution
+
+This checkout serves the existing customer website. Catalog tables and pricing definitions are part of [Billing SQL](https://github.com/biziops/identity-gitops/tree/main/postgres). Do not distribute customer state or build a separate Catalog image. Keep the existing BFF running until clients no longer depend on it.
