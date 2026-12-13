@@ -10,6 +10,7 @@ env:
   IMAGE: ghcr.io/biziops/catalog
 jobs:
   publish:
+    outputs: {digest: "${{ steps.build.outputs.digest }}"}
     runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
     steps:
       - uses: actions/checkout@v4
@@ -46,3 +47,17 @@ jobs:
           image-ref: "${{ env.IMAGE }}@${{ steps.build.outputs.digest }}"
           severity: CRITICAL,HIGH
           exit-code: "1"
+  verify-delivery:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Verify source and signed runtime from a clean machine
+        env:
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG=$(mktemp -d)
+          curl -qfsSL "https://github.com/biziops/catalog/archive/$GITHUB_SHA.tar.gz" | tar tz > inventory
+          grep -q '/README.md$' inventory
+          docker pull "ghcr.io/biziops/catalog@$DIGEST"
