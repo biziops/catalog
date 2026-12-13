@@ -50,7 +50,18 @@ const esc = v => { const d = document.createElement('div'); d.textContent = Stri
 const initials = name => { const words = String(name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/); return (words.length > 1 ? words.map(w => [...w][0]).join('') : [...words[0]].slice(0, 2).join('')).slice(0, 2).toUpperCase() || '?'; };
 let hive = null;
 
+async function ledgerRpc(name, body = {}) {
+  if (!token()) throw Error('AUTH_REQUIRED');
+  const response = await fetch('https://db-rw.re8ch.com/identity/rest/v1/rpc/' + name, {
+    method: 'POST', cache: 'no-store', redirect: 'error',
+    headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw Object.assign(Error('Ledger ' + response.status), { status: response.status });
+  return response.json();
+}
 async function request(path, options = {}) {
+  if (path === '/credits') return ledgerRpc('billing_wallets');
   if (!token()) throw Error('AUTH_REQUIRED');
   const method = options.method || 'GET', headers = { Authorization: `Bearer ${token()}` };
   if (options.body) headers['Content-Type'] = 'application/json';

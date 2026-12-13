@@ -114,27 +114,11 @@
     const panel=$('#panel');
     panel.innerHTML=empty('正在读取凭证…');
     try{
-    let lines,next,count,preview=false;
-    try{
-    if(cursors[page]==='preview')throw Error();
-    const response=await fetch('https://api.re8ch.com/payment/v1/credit-ledger/wallets/'+encodeURIComponent(w.id)+'/journal/'+section+'/'+cursors[page],
-      {headers:{Authorization:'Bearer '+token()},cache:'no-store',redirect:'error'});
+    const {items:lines,next,count}=await ledgerRpc('my_journal',{
+      wallet_id:w.id,section,cursor_before:cursors[page]
+    });
     if(!panel.isConnected)return;
-    if([401,403].includes(response.status))return clear();
-    if(!response.ok)throw Error();
-    ({items:lines,next,count}=await response.json());
-    }catch(error){
-      if(!panel.isConnected)return;
-      const available=data.journal.filter(j=>j.wallet===w.id&&j.section===section);
-      if(!available.length)throw error;
-      preview=true;
-      page=Math.min(page,Math.ceil(available.length/20)-1);
-      lines=available.slice(page*20,page*20+20);
-      count=available.length;
-      next=(page+1)*20<count?'preview':null;
-    }
-    if(!panel.isConnected)return;
-    if(!preview&&next!=null&&!/^[0-9a-f]{32}$/.test(next))throw Error();
+    if(next!=null&&!/^[0-9a-f]{32}$/.test(next))throw Error();
     const rows=lines.map(j=>{
       const credit=BigInt(j.delta)>0n;
       return '<tr><td>'+esc(date(j.posted))+'<code>'+esc(j.transaction)+'</code></td><td>'+esc(labels[j.kind]||j.kind)+
@@ -143,12 +127,12 @@
     $('#panel').innerHTML='<div class="stats pair">'+metric('可用 · '+esc(w.unit),money(w.atoms,w.scale))+metric('已预留 · '+esc(w.unit),money(w.reserved,w.scale))+'</div>'+
       '<div class="line"><h2>账户流水</h2><select aria-label="账户分类" id="section">'+options([['available','可用账户'],['reserved','预留账户']],section)+'</select></div>'+
       '<p class="note">预留和释放是账户间划转。结算时查看预留账户的实际支出。</p>'+
-      (preview?'<p role="status">完整历史暂不可用，当前仅显示最近快照中该账户的 '+count+' 条分录。返回第一页刷新可重试。</p>':'')+
       (rows.length?table(['时间 / 凭证号','业务','转入','转出','余额'],rows):empty('此账户暂无流水。'))+
       '<div class="pager"><button id="prev" '+(!page?'disabled':'')+'>上一页</button> '+(page+1)+' / '+Math.max(1,Math.ceil(Number(count)/20))+' · 共 '+esc(String(count))+' 条'+' <button id="next" '+(!next?'disabled':'')+'>下一页</button></div>';
     $('#section').onchange=e=>{section=Number(e.target.value)?'reserved':'available';page=0;cursors=['start'];render();};
     $('#prev').onclick=()=>{page--;render();};$('#next').onclick=()=>{cursors[++page]=next;render();};
-    }catch{
+    }catch(error){
+      if(panel.isConnected&&sessionRejected(error))return clear();
       if(panel.isConnected)panel.innerHTML=empty('流水暂不可用。请刷新重试。');
     }
   }
@@ -161,9 +145,9 @@
     busy=true;const version=generation;
     if($('#reload'))$('#reload').textContent='读取中…';
     try{
-      const [u,d]=await Promise.all([request('/context'),request('/credits')]);
+      const d=await ledgerRpc('billing_wallets'),u=d.context;
       if(version!==generation)return;
-      if(!d.asOf||!Array.isArray(d.journal)||!Array.isArray(d.services))throw Error('invalid book');
+      if(!u?.userId||!Array.isArray(u.memberships)||!d.asOf||!Array.isArray(d.journal)||!Array.isArray(d.services))throw Error('invalid book');
       user=u;data=d;render();
     }catch(e){
       if(version!==generation)return;
