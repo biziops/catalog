@@ -8,7 +8,7 @@ const views = {
   credits: ['Credits', '/credits', 'Credit 余额、充值与消费流水；不计入供应商收益。'],
   earnings: ['供应商收入', '/earnings', '供应商收入、平台费与退款。'],
   resources: ['外援资源', '/resources', '组织拥有的算力、MCP 工具与集群入口。'],
-  api: ['API 契约', null, '静态页面只调用 Catalog BFF；Billing 负责权威结算。'],
+  api: ['API 契约', null, '订单与订阅直接调用数据库接口，Billing 负责结算。'],
 };
 const preview = [
   { name: 'Bifurcate Compute', kind: '外援算力', description: '按能力、地区与 meter 合同表达组织拥有的计算资源。', meter: 'compute_second' },
@@ -61,6 +61,18 @@ async function ledgerRpc(name, body = {}) {
   return response.json();
 }
 async function request(path, options = {}) {
+  if (path === '/context') return (await ledgerRpc('billing_wallets')).context;
+  if (['/services', '/subscriptions', '/usage', '/earnings', '/orders'].includes(path)
+      && (options.method || 'GET') === 'GET') return ledgerRpc('catalog_' + path.slice(1));
+  if (options.method === 'POST') {
+    if (path === '/quotes') {
+      const {accountId, serviceRef, scopeHash, expiresAt, idempotencyKey} = options.body;
+      return ledgerRpc('catalog_reserve', {p_account: accountId, p_service_ref: serviceRef,
+        p_scope_hash: scopeHash, p_expires: expiresAt, p_idempotency_key: idempotencyKey});
+    }
+    const confirm = path.match(/^\/quotes\/([^/]+)\/confirm$/);
+    if (confirm) return ledgerRpc('catalog_confirm', {p_quote: decodeURIComponent(confirm[1])});
+  }
   if (path === '/credits') return ledgerRpc('billing_wallets');
   if (!token()) throw Error('AUTH_REQUIRED');
   const method = options.method || 'GET', headers = { Authorization: `Bearer ${token()}` };
