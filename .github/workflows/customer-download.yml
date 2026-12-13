@@ -1,0 +1,24 @@
+name: Customer downloads
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '24 4 * * *'
+  pull_request:
+    paths: ['.github/workflows/customer-download.yml']
+permissions: {}
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          curl -qfsSL https://github.com/biziops/catalog/archive/refs/heads/main.tar.gz | tar tz > inventory
+          grep -q '/README.md$' inventory
+  runtime:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all image layers without Docker credentials
+        env:
+          REVISION: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          export DOCKER_CONFIG=$(mktemp -d)
+          docker pull "ghcr.io/biziops/catalog:sha-${REVISION:0:7}"
