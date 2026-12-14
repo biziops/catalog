@@ -31,7 +31,27 @@ async function configureModel(screen, data, id) {
       ' 最小单位，每笔向上取整。</p>';
   }
   if (!wallets.length) {
-    status.textContent += ' · 缺少可用的同币种组织钱包。';
+    if (model && data.wallets.some(w => w.id === model.owner_account && w.ownerRef === org)) {
+      status.textContent += ' · 请使用其他组织的钱包消费。';
+      return;
+    }
+    const unit = model ? model.credit_unit : 'CREDITS';
+    const ensure = document.createElement('button');
+    ensure.textContent = '开通当前组织的 ' + unit + ' 钱包（不充值）';
+    panel.append(ensure);
+    ensure.onclick = async () => {
+      ensure.disabled = true;
+      try {
+        const w = await ledgerRpc('credit_wallet_ensure', {
+          p_owner_kind:'organization', p_owner_ref:org, p_unit:unit
+        });
+        if (!w.id || w.owner_kind !== 'organization' || w.owner_ref !== org || w.unit !== unit) throw Error();
+        if (screen.contains(panel)) location.reload();
+      } catch {
+        status.textContent = '未确认组织钱包，请刷新后检查权限和币种。';
+        ensure.disabled = false;
+      }
+    };
     return;
   }
   const form = document.createElement('form');
