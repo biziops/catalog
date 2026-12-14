@@ -132,7 +132,7 @@
         table(['名称 / 标识','状态','收入','退款','平台费','净入账'],filtered.map(s=>{
           const r=s.statements.find(x=>x.unit===currency);
           const amounts=r?['4110','4910','fee','net'].map(k=>'<td>'+money(r[k],r.scale)+'</td>').join(''):'<td colspan="4" class="dim">暂无该币种结算</td>';
-          return '<tr><td><b>'+esc(s.name)+'</b><code>'+esc(s.ref)+'</code></td><td><span class="pill '+(s.healthy===false?'warning':'')+'">'+(s.healthy===false?'健康待确认':s.healthy?'正常':'已公开')+'</span></td>'+amounts+'</tr>';
+          return '<tr><td><b>'+esc(s.name)+'</b><code>'+esc(s.ref)+'</code>'+(/^app:[a-f0-9-]{36}$/.test(s.ref)?'<a href="#bifurcate/'+s.ref.slice(4)+'">配置链接</a>':'')+'</td><td><span class="pill '+(s.healthy===false?'warning':'')+'">'+(s.healthy===false?'健康待确认':s.healthy?'正常':'已公开')+'</span></td>'+amounts+'</tr>';
         }));
     }
     $('#search').value=query;$('#search').oninput=e=>{query=e.target.value;list();};list();
