@@ -86,3 +86,8 @@ body.books{color-scheme:light;overflow:auto;background:#f7f7f3;color:#192e2d;fon
 .tabs button[aria-pressed=true]{background:#145947;color:white}
 #statement td:nth-child(2){font-weight:700;font-variant-numeric:tabular-nums}
 #period{max-width:100%;font-size:.85rem}
+
+.meter-form {display:grid;gap:1rem;max-width:38rem;margin:2rem 0}
+.meter-form label {display:block;line-height:1.6}
+.meter-form input:not([type=checkbox]),.meter-form select {display:block;width:100%;padding:.7rem;font:inherit}
+.meter-form button {justify-self:start}
