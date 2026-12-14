@@ -2,6 +2,7 @@
   if (!document.body.classList.contains('books')) return;
   const screen = $('#screen'), session = $('#session');
   let user, data, org, wallet, currency, query = '', section = 'available', page = 0, busy = false, generation = 0;
+  const modelRoute = () => /^#bifurcate(?:\/([a-f0-9-]{36}))?$/i.exec(location.hash);
   const book = () => location.hash === '#book';
   const money = (v, scale) => {
     const n = BigInt(v), digits = (n < 0n ? -n : n).toString().padStart(scale + 1, '0');
@@ -20,13 +21,14 @@
   }
   function welcome(message=''){
     screen.innerHTML='<section class="welcome"><div><small>BIZIOPS &nbsp; / &nbsp; CATALOG</small><h1>'+
-      (book()?'个人账本':'服务与账本')+'</h1><p>'+(book()?'查看每笔 Credit 的去向，核对可用余额和预留额度。':'切换组织，查看公开服务的收入、退款和平台费。<br>打开个人账本，逐笔核对 Credit 流水。')+
+      (modelRoute()?'Bifurcate 资源配置':book()?'个人账本':'服务与账本')+'</h1><p>'+(modelRoute()?'登录后使用当前组织的钱包配置公开模型和计量预算。':book()?'查看每笔 Credit 的去向，核对可用余额和预留额度。':'切换组织，查看公开服务的收入、退款和平台费。<br>打开个人账本，逐笔核对 Credit 流水。')+
       '</p><button class="primary" id="enter">通过 User Hub 登录　↗</button><p role="status">'+esc(message)+'</p></div><img src="/register.svg" alt=""></section>';
     $('#enter').onclick=signIn;
   }
   function render(){
     highlight();
     if (!data) {if (!token()) welcome();return;}
+    if(modelRoute()) return configureModel(screen, data, modelRoute()[1]);
     const memberships = user.memberships.filter(m=>m.status==='active');
     if(!memberships.some(m=>m.tenantRef===org)) org=memberships.find(m=>m.tenantRef===user.activeTenantRef)?.tenantRef || memberships[0]?.tenantRef;
     const wallets=data.wallets.filter(w=>w.ownerKind==='personal' && w.ownerRef===user.userId);
@@ -38,7 +40,7 @@
     screen.innerHTML='<div class="heading"><div><small>'+(book()?'GNUCASH　 /　 PERSONAL':'CATALOG　 /　 ORGANIZATION')+
       '</small><h1>'+(book()?'个人账本':'组织服务')+'</h1></div><div class="actions">'+
       (choices.length?'<label>'+(book()?'账户':'组织')+' <select id="pick">'+options(choices,book()?wallet:org)+'</select></label>':'')+
-      '<button id="reload">↻ 刷新</button></div></div><div id="panel"></div><p class="stamp">GnuCash · '+esc(date(data.asOf))+' 更新　/　每 30 秒刷新</p>';
+      '<a href="#bifurcate">Bifurcate 资源配置</a><button id="reload">↻ 刷新</button></div></div><div id="panel"></div><p class="stamp">GnuCash · '+esc(date(data.asOf))+' 更新　/　每 30 秒刷新</p>';
     if($('#pick')) $('#pick').onchange=e=>{
       const key=choices[Number(e.target.value)][0];
       if(book()) wallet=key; else org=key;
@@ -130,7 +132,7 @@
         table(['名称 / 标识','状态','收入','退款','平台费','净入账'],filtered.map(s=>{
           const r=s.statements.find(x=>x.unit===currency);
           const amounts=r?['4110','4910','fee','net'].map(k=>'<td>'+money(r[k],r.scale)+'</td>').join(''):'<td colspan="4" class="dim">暂无该币种结算</td>';
-          return '<tr><td><b>'+esc(s.name)+'</b><code>'+esc(s.ref)+'</code></td><td><span class="pill '+(s.healthy===false?'warning':'')+'">'+(s.healthy===false?'健康待确认':s.healthy?'正常':'已公开')+'</span></td>'+amounts+'</tr>';
+          return '<tr><td><b>'+esc(s.name)+'</b><code>'+esc(s.ref)+'</code>'+(/^app:[a-f0-9-]{36}$/.test(s.ref)?'<a href="#bifurcate/'+s.ref.slice(4)+'">配置链接</a>':'')+'</td><td><span class="pill '+(s.healthy===false?'warning':'')+'">'+(s.healthy===false?'健康待确认':s.healthy?'正常':'已公开')+'</span></td>'+amounts+'</tr>';
         }));
     }
     $('#search').value=query;$('#search').oninput=e=>{query=e.target.value;list();};list();
@@ -187,7 +189,7 @@
   session.onclick=()=>token()?clear():signIn();
   window.addEventListener('hashchange',()=>{page=0;cursors=['start'];render();});
   window.addEventListener('pageshow',e=>{if(e.persisted){data=null;screen.replaceChildren();token()?sync():welcome();}});
-  setInterval(()=>{if(!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))sync();},30000);
+  setInterval(()=>{if(!modelRoute()&&!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))sync();},30000);
   highlight();
   finishLogin().then(()=>{highlight();if(!token())return welcome();session.textContent='退出';return sync();}).catch(()=>welcome('无法验证登录，请重新连接。'));
 })();
