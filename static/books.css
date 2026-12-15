@@ -91,3 +91,4 @@ body.books{color-scheme:light;overflow:auto;background:#f7f7f3;color:#192e2d;fon
 .meter-form label {display:block;line-height:1.6}
 .meter-form input:not([type=checkbox]),.meter-form select {display:block;width:100%;padding:.7rem;font:inherit}
 .meter-form button {justify-self:start}
+.books #images{margin:16px 0;background:#fff;padding:18px 22px;border:1px solid #dcdfd8;border-radius:12px}.books #images pre{white-space:pre-wrap;overflow-wrap:anywhere}.books #images .actions{flex-wrap:wrap;justify-content:flex-start}

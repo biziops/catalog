@@ -113,6 +113,65 @@
       panel.innerHTML=empty('无法核对用量，请稍后重试。');
     }
   }
+  function renderImages(panel) {
+    const origin = 'https://re8ch-strata-storage.apps.re8ch.com';
+    panel.innerHTML = `
+      <div class="line"><h2>Strata Silica · 组织镜像</h2><span class="pill">组织内查询免费</span></div>
+      <p>registry.re8ch.com/re8ch/　镜像拉取和推送另需仓库授权。</p>
+      <form class="actions">
+        <label>仓库 <input name="repository" required maxlength="200" placeholder="mobile-control-gateway"></label>
+        <label>标签或摘要 <input name="reference" required maxlength="128" placeholder="latest 或 sha256:…"></label>
+        <button type="submit">查询镜像</button><button type="button">列出仓库</button>
+      </form>
+      <p class="note">点击查询或列出仓库，即使用当前登录会话访问 Re8ch 的 Strata 服务及组织 Catalog。无需填写密码。</p>
+      <pre role="status"></pre>`;
+    const form = panel.querySelector('form'), status = panel.querySelector('pre');
+    async function inspect(one) {
+      const params = new URLSearchParams({project:'re8ch'});
+      if (one) {
+        const repo = form.elements.repository.value.trim(), ref = form.elements.reference.value.trim();
+        if (!/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(repo) || !/^(sha256:[a-f0-9]{64}|[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})$/.test(ref)) {
+          status.textContent = '请填写仓库短名和有效标签或完整 SHA256 摘要。';
+          return;
+        }
+        params.set('repository', repo);
+        params.set('reference', ref);
+      }
+      const buttons = form.querySelectorAll('button');
+      buttons.forEach(b=>b.disabled=true);
+      status.textContent = '正在核对组织身份和镜像权限…';
+      try {
+        const auth = token();
+        const current = await request('/context');
+        if (!auth || auth !== token() || !panel.isConnected || current.userId !== user?.userId ||
+            current.activeTenantRef !== 're8ch' || !current.memberships.some(m=>m.tenantRef==='re8ch' && m.status==='active')) {
+          status.textContent = '请先选择 Re8ch 为当前组织。';
+          return;
+        }
+        const path = one ? '/v1/artifact/inspect' : '/v1/registry/summary';
+        const response = await fetch(origin + path + '?' + params, {
+          headers:{Authorization:'Bearer ' + auth}, credentials:'omit', redirect:'error',
+          cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(45000)
+        });
+        const body = await response.json();
+        if (!panel.isConnected || auth !== token()) return;
+        if (!response.ok) {
+          status.textContent = body.error === 'registry_unauthorized' ? 'Harbor 未授权当前组织实例，未执行镜像操作。' :
+            response.status===401 || response.status===403 ? '会话或组织权限未通过。' : '镜像服务或仓库绑定暂不可用。';
+          return;
+        }
+        const result = body.result;
+        if (result.project !== 're8ch' || result.queryChargeAtoms !== '0') throw Error();
+        status.textContent = one ? 'registry.re8ch.com/re8ch/' + result.repository + '@' + result.digest :
+          result.repositories.join('\n') || '尚无仓库。';
+      } catch {
+        status.textContent = '无法完成查询，请检查当前组织和服务连接。';
+      } finally { buttons.forEach(b=>b.disabled=false); }
+    }
+    form.onsubmit = event => { event.preventDefault(); inspect(true); };
+    form.querySelector('[type=button]').onclick = ()=>inspect(false);
+  }
+
   function services(items){
     const statements=items.flatMap(s=>s.statements);
     const units=Array.from(new Set(statements.map(x=>x.unit)));
@@ -123,6 +182,12 @@
       '<div class="stats">'+metric('净入账',total('net'))+metric('结算收入 · 4110',total('4110'))+metric('退款 · 4910',total('4910'))+metric('平台费净额',total('fee'))+'</div>'+
       '<p class="note">净入账 = 结算收入 − 退款 − 平台费净额。未分摊的设备、网络等成本不计入此处。</p>'+
       '<div class="line"><h2>公开服务 <span>'+items.length+'</span></h2><input type="search" id="search" placeholder="搜索名称或服务标识" aria-label="搜索服务"></div><div id="rows"></div><div class="line"><h2>组织资源</h2><button id="usage">核对配额与用量</button></div><section id="usage-panel"></section>';
+    if (org === 're8ch' && user.activeTenantRef === org) {
+      const images = document.createElement('section');
+      images.id = 'images';
+      $('#panel').prepend(images);
+      renderImages(images);
+    }
     $('#usage').onclick=()=>resources($('#usage-panel'),org);
     reports(items);
     if($('#currency')) $('#currency').onchange=e=>{currency=units[e.target.value];render();};
@@ -189,7 +254,7 @@
   session.onclick=()=>token()?clear():signIn();
   window.addEventListener('hashchange',()=>{page=0;cursors=['start'];render();});
   window.addEventListener('pageshow',e=>{if(e.persisted){data=null;screen.replaceChildren();token()?sync():welcome();}});
-  setInterval(()=>{if(!modelRoute()&&!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))sync();},30000);
+  setInterval(()=>{if(!modelRoute()&&!document.querySelector('#images button:disabled')&&!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))sync();},30000);
   highlight();
   finishLogin().then(()=>{highlight();if(!token())return welcome();session.textContent='退出';return sync();}).catch(()=>welcome('无法验证登录，请重新连接。'));
 })();
