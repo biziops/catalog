@@ -172,6 +172,83 @@
     form.querySelector('[type=button]').onclick = ()=>inspect(false);
   }
 
+  async function membership(panel) {
+    const call = (action, args={}) => ledgerRpc('harbor_membership', {p_action:action, ...args});
+    const manager = user.memberships.some(m=>m.tenantRef==='re8ch' && ['owner','admin'].includes(m.role));
+    const states = {
+      none:'尚未申请。', pending:'已提交，等待另一位组织管理员审批。',
+      approved:'已批准，等待 Strata 核实账号并执行。', denied:'管理员已拒绝本次申请。',
+      expired:'本次申请或执行窗口已过期。', invalid:'组织资格已失效，请重新核对。',
+      executing:'正在绑定，请勿重复申请。', conflict:'已有其他项目角色，未修改。请联系项目管理员。',
+      unconfirmed:'暂时无法确认，请让管理员核对回执，不要再次申请。',
+      verified:'Harbor 已确认 Developer 成员关系。'
+    };
+    try {
+      const mine = await call('mine');
+      if (!panel.isConnected || !Object.hasOwn(states,mine.state)) return;
+      const showForm = ['none','denied','expired','invalid'].includes(mine.state);
+      panel.innerHTML = '<div class="line"><h2>Re8ch 镜像发布权限</h2><button type="button">刷新状态</button></div>' +
+        '<p>Developer 可拉取和推送 re8ch 项目内所有仓库的镜像。申请只绑定你自己的 Harbor 账号。</p>' +
+        '<p class="note" role="status"></p>' +
+        (showForm ? '<form class="actions"><label>Harbor 用户名 <input name="login" required maxlength="128" autocomplete="off"></label><button type="submit">申请 Developer 权限</button></form>' : '') +
+        '<div class="requests"></div>';
+      const status = panel.querySelector('[role=status]');
+      status.textContent = [mine.harbor_user,states[mine.state],mine.id].filter(Boolean).join(' · ');
+      panel.querySelector('button').onclick = sync;
+      async function submit(action, args) {
+        if (!panel.isConnected || panel.dataset.sending) return;
+        panel.dataset.sending = 'yes';
+        panel.querySelectorAll('button').forEach(b=>b.disabled=true);
+        try {
+          const result = await call(action,args);
+          if (!panel.isConnected) return;
+          status.textContent = (states[result.state] || '请刷新核对结果。') + ' ' + result.id;
+          if (action==='request') panel.querySelector('form')?.remove();
+          else await sync();
+        } catch (e) {
+          status.textContent = e.status===403 ? '请核对当前组织、管理员身份和二次验证。' :
+            '未确认操作结果，请先刷新状态。';
+        } finally {
+          delete panel.dataset.sending;
+          panel.querySelectorAll('button').forEach(b=>b.disabled=false);
+        }
+      }
+      const form = panel.querySelector('form');
+      if (form) form.onsubmit = e=>{
+        e.preventDefault();
+        const login = form.elements.login.value.trim();
+        if (!/^[A-Za-z0-9_.@+-]{1,128}$/.test(login)) {
+          status.textContent='请填写 Harbor 用户名，不要输入密码或令牌。';
+          return;
+        }
+        submit('request',{p_user:login});
+      };
+      if (!manager) return;
+      const inbox = panel.querySelector('.requests');
+      const {pending} = await call('inbox');
+      if (!panel.isConnected) return;
+      inbox.append(Object.assign(document.createElement('h3'),{textContent:'待审批的成员申请 · '+pending.length}));
+      for (const row of pending) {
+        const line = document.createElement('div');
+        line.className = 'actions';
+        const who = (row.applicant_email || row.applicant) + ' → ' + row.harbor_user;
+        line.append(Object.assign(document.createElement('span'),{textContent:who+' · 到期 '+date(row.expires_at)}));
+        for (const [action,label] of [['approve','批准'],['deny','拒绝']]) {
+          const button = document.createElement('button');
+          button.textContent = label;
+          button.onclick = ()=>{
+            if (window.confirm(label+' '+who+' 的 re8ch 项目 Developer 权限申请？')) submit(action,{p_request:row.id});
+          };
+          line.append(button);
+        }
+        inbox.append(line);
+      }
+    } catch (e) {
+      if (!panel.isConnected || e.status===404) return;
+      panel.append(Object.assign(document.createElement('p'),{textContent:'成员申请暂不可用，请刷新后重试。'}));
+    }
+  }
+
   function services(items){
     const statements=items.flatMap(s=>s.statements);
     const units=Array.from(new Set(statements.map(x=>x.unit)));
@@ -187,6 +264,10 @@
       images.id = 'images';
       $('#panel').prepend(images);
       renderImages(images);
+      const access = document.createElement('section');
+      access.id = 'harbor-access';
+      images.after(access);
+      membership(access);
     }
     $('#usage').onclick=()=>resources($('#usage-panel'),org);
     reports(items);
@@ -254,7 +335,7 @@
   session.onclick=()=>token()?clear():signIn();
   window.addEventListener('hashchange',()=>{page=0;cursors=['start'];render();});
   window.addEventListener('pageshow',e=>{if(e.persisted){data=null;screen.replaceChildren();token()?sync():welcome();}});
-  setInterval(()=>{if(!modelRoute()&&!document.querySelector('#images button:disabled')&&!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))sync();},30000);
+  setInterval(()=>{if(!modelRoute()&&!document.querySelector('#images button:disabled, #harbor-access button:disabled')&&!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))sync();},30000);
   highlight();
   finishLogin().then(()=>{highlight();if(!token())return welcome();session.textContent='退出';return sync();}).catch(()=>welcome('无法验证登录，请重新连接。'));
 })();
