@@ -176,7 +176,7 @@
     const call = (action, args={}) => ledgerRpc('harbor_membership', {p_action:action, ...args});
     const manager = user.memberships.some(m=>m.tenantRef==='re8ch' && ['owner','admin'].includes(m.role));
     const states = {
-      none:'尚未申请。', pending:'已提交，等待另一位组织管理员审批。',
+      none:'尚未申请。', pending:'已提交，等待组织管理员审批。',
       approved:'已批准，等待 Strata 核实账号并执行。', denied:'管理员已拒绝本次申请。',
       expired:'本次申请或执行窗口已过期。', invalid:'组织资格已失效，请重新核对。',
       executing:'正在绑定，请勿重复申请。', conflict:'已有其他项目角色，未修改。请联系项目管理员。',
@@ -186,14 +186,16 @@
     try {
       const mine = await call('mine');
       if (!panel.isConnected || !Object.hasOwn(states,mine.state)) return;
+      const canConfirm = manager && mine.state==='pending';
       const showForm = ['none','denied','expired','invalid'].includes(mine.state);
       panel.innerHTML = '<div class="line"><h2>Re8ch 镜像发布权限</h2><button type="button">刷新状态</button></div>' +
         '<p>Developer 可拉取和推送 re8ch 项目内所有仓库的镜像。申请只绑定你自己的 Harbor 账号。</p>' +
         '<p class="note" role="status"></p>' +
-        (showForm ? '<form class="actions"><label>Harbor 用户名 <input name="login" required maxlength="128" autocomplete="off"></label><button type="submit">申请 Developer 权限</button></form>' : '') +
+        (showForm ? '<form class="actions"><label>Harbor 用户名 <input name="login" required maxlength="128" autocomplete="off"></label><button type="submit">'+(manager?'申请并批准 Developer 权限':'申请 Developer 权限')+'</button></form>' : '') +
+        (canConfirm ? '<button type="button" class="confirm-own">批准我的申请</button>' : '') +
         '<div class="requests"></div>';
       const status = panel.querySelector('[role=status]');
-      status.textContent = [mine.harbor_user,states[mine.state],mine.id].filter(Boolean).join(' · ');
+      status.textContent = [mine.harbor_user,canConfirm?'待确认。你可以直接批准自己的申请。':states[mine.state],mine.id].filter(Boolean).join(' · ');
       panel.querySelector('button').onclick = sync;
       async function submit(action, args) {
         if (!panel.isConnected || panel.dataset.sending) return;
@@ -213,6 +215,8 @@
           panel.querySelectorAll('button').forEach(b=>b.disabled=false);
         }
       }
+      if (canConfirm) panel.querySelector('.confirm-own').onclick = ()=>
+        submit('approve',{p_request:mine.id});
       const form = panel.querySelector('form');
       if (form) form.onsubmit = e=>{
         e.preventDefault();
@@ -221,7 +225,7 @@
           status.textContent='请填写 Harbor 用户名，不要输入密码或令牌。';
           return;
         }
-        submit('request',{p_user:login});
+        submit(manager?'confirm':'request',{p_user:login});
       };
       if (!manager) return;
       const inbox = panel.querySelector('.requests');
