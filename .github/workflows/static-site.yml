@@ -91,7 +91,7 @@ jobs:
     environment:
       name: production
       url: https://catalog.re8ch.com
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Download validated website artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -127,6 +127,7 @@ jobs:
               exit 0
             fi
             echo "Publication not visible yet (${attempt}/30):${stale}; retrying in 10 seconds."
+            [ "$attempt" -gt 1 ] || echo "Served Content-Security-Policy: ${actual_csp:-none}"
             sleep 10
           done
           echo "${PUBLIC_URL} did not match ${GITHUB_SHA}:${stale}" >&2
