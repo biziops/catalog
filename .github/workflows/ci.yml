@@ -3,7 +3,7 @@ on: [pull_request]
 permissions: {contents: read}
 jobs:
   test:
-    runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

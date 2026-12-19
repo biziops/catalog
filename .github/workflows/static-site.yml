@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","r640","untrusted-build"]') }}
     outputs:
       artifact-digest: ${{ steps.artifact.outputs.artifact-digest }}
     steps:
