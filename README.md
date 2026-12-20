@@ -77,4 +77,4 @@ The default route shows published services for a selected verified membership. S
 
 ## Distribution
 
-This checkout serves the existing customer website. Catalog tables and pricing definitions are part of [Billing SQL](https://github.com/biziops/identity-gitops/tree/main/postgres). Do not distribute customer state or build a separate Catalog image. Keep the existing BFF running until clients no longer depend on it.
+This checkout serves the existing customer website. Catalog tables and pricing definitions are part of [Billing SQL](https://github.com/biziops/identity-gitops/tree/main/postgres). Never distribute customer state. While clients depend on the existing Go BFF, maintainers can manually run the [signed BFF workflow](.github/workflows/release.yml) on main. It publishes a digest for separate delivery review. SQL distribution and website delivery remain independent.
