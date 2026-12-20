@@ -1,0 +1,77 @@
+name: Signed customer Catalog BFF image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.repository == 'biziops/catalog' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/biziops/catalog
+    outputs:
+      image: ${{ steps.sign.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test ./... && go vet ./...
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish by digest without updating any image tag
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=https://github.com/biziops/catalog
+            org.opencontainers.image.revision=${{ github.sha }}
+          sbom: true
+          provenance: mode=max
+      - name: Scan the published digest before signing
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          severity: CRITICAL,HIGH
+          exit-code: '1'
+      - name: Install pinned cosign on Linux
+        run: |
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 300 \
+            --output "$RUNNER_TEMP/cosign" \
+            https://github.com/sigstore/cosign/releases/download/v2.5.2/cosign-linux-amd64
+          printf '%s  %s\n' \
+            bcfeae05557a9f313ee4392d2f335d0ff69ebbfd232019e3736fb04999fe1734 \
+            "$RUNNER_TEMP/cosign" | sha256sum --check
+          chmod 0755 "$RUNNER_TEMP/cosign"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Sign and verify the immutable BFF reference
+        id: sign
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          ref="$IMAGE@$DIGEST"
+          cosign sign --yes "$ref"
+          cosign verify --certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref"
+          echo "image=$ref" >> "$GITHUB_OUTPUT"
+          printf 'Verified BFF image %s from %s\n' "$ref" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
