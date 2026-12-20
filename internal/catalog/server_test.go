@@ -321,3 +321,68 @@ func TestPutInterfacesUsesOnlyActiveAdminOrganization(t *testing.T) {
 		})
 	}
 }
+
+func TestCatalogManagementRPCs(t *testing.T) {
+	const actor = "00000000-0000-4000-8000-000000000001"
+	for _, tc := range []struct {
+		method, suffix, rpc, key, body string
+		status                         int
+	}{
+		{"PATCH", "", "billing_service_update", "p_manage_tenants", `{"lifecycle":"paused"}`, 200},
+		{"PATCH", "", "", "", "{\"lifecycle\":\"published\"}", 400},
+		{"POST", "/prices", "billing_service_publish_price", "p_manage_tenants", `{"p_pricing_admin":true,"p_manage_tenants":["other"],"fixedAmountMinor":12}`, 200},
+		{"POST", "/dependencies", "billing_service_dependency_put", "p_manage_tenants", `{"dependencyServiceRef":"other/read"}`, 200},
+		{"POST", "/publish", "billing_service_publish", "p_tenants", `{"p_tenants":["other"]}`, 200},
+		{"POST", "/prices", "", "", "{", 400},
+		{"POST", "/dependencies", "", "", "null", 400},
+	} {
+		for _, role := range []string{"admin", "operator"} {
+			t.Run(tc.method+tc.suffix+role, func(t *testing.T) {
+				mux := http.NewServeMux()
+				mux.HandleFunc("/user", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, `{"id":%q}`, actor) })
+				mux.HandleFunc("/rpc/my_tenant_runtime_contexts", func(w http.ResponseWriter, r *http.Request) {
+					fmt.Fprintf(w, `[{"tenant_ref":"other","tenant_role":"admin","is_active":false},{"tenant_ref":"current","tenant_role":%q,"is_active":true}]`, role)
+				})
+				mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+					if role != "admin" || tc.rpc == "" || r.URL.Path != "/rpc/"+tc.rpc {
+						t.Errorf("unexpected write %s", r.URL.Path)
+						http.Error(w, "unexpected", 500)
+						return
+					}
+					var payload map[string]any
+					if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+						t.Error(err)
+					}
+					if payload["p_actor"] != actor || payload["p_service_ref"] != "current/demo.v1" || !reflect.DeepEqual(payload[tc.key], []any{"current"}) {
+						t.Errorf("unexpected payload %v", payload)
+					}
+					for _, k := range []string{"p_manage_tenants", "p_tenants"} {
+						if _, ok := payload[k]; k != tc.key && ok {
+							t.Errorf("unexpected %s", k)
+						}
+					}
+					if tc.suffix == "/prices" && (payload["p_pricing_admin"] != false || payload["p_fixed_amount_minor"] != float64(12)) {
+						t.Error("invalid pricing parameters")
+					}
+					io.WriteString(w, `{"ok":true}`)
+				})
+				backend := httptest.NewServer(mux)
+				defer backend.Close()
+				s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL, BillingRWURL: backend.URL, BillingRWToken: "test"}, http.NotFoundHandler())
+				req := httptest.NewRequest(tc.method, "/catalog/v1/services/current%2Fdemo.v1"+tc.suffix, strings.NewReader(tc.body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer user")
+				req.Header.Set("X-RE8CH-Tenant", "other")
+				w := httptest.NewRecorder()
+				s.Handler().ServeHTTP(w, req)
+				want := tc.status
+				if role != "admin" {
+					want = 403
+				}
+				if w.Code != want {
+					t.Fatalf("status %d, want %d: %s", w.Code, want, w.Body.String())
+				}
+			})
+		}
+	}
+}
