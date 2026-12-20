@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -223,5 +224,55 @@ func TestFinishQuoteRequiresBooleanOutcome(t *testing.T) {
 	s.Handler().ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("got %d", w.Code)
+	}
+}
+
+func TestRegisterServiceUsesOnlyActiveAdminOrganization(t *testing.T) {
+	for _, role := range []string{"admin", "operator", "viewer"} {
+		t.Run(role, func(t *testing.T) {
+			const actor = "00000000-0000-4000-8000-000000000001"
+			mux := http.NewServeMux()
+			mux.HandleFunc("/user", func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, `{"id":%q}`, actor)
+			})
+			mux.HandleFunc("/rpc/my_tenant_runtime_contexts", func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, `[{"tenant_ref":"other","tenant_role":"admin","is_active":false},{"tenant_ref":"current","tenant_role":%q,"is_active":true}]`, role)
+			})
+			mux.HandleFunc("POST /rpc/billing_catalog_service_register", func(w http.ResponseWriter, r *http.Request) {
+				if role != "admin" {
+					t.Errorf("unexpected billing write for %s", role)
+				}
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				want := map[string]any{
+					"p_actor": actor, "p_manage_tenants": []any{"current"}, "p_owner_tenant": "current",
+					"p_service_ref": "demo", "p_name": "Demo", "p_description": "Example",
+					"p_endpoint_ref": "endpoint", "p_pricing_mode": "fixed",
+				}
+				if !reflect.DeepEqual(payload, want) {
+					t.Errorf("unexpected registration payload: %#v", payload)
+				}
+				io.WriteString(w, `{"registered":true}`)
+			})
+			backend := httptest.NewServer(mux)
+			defer backend.Close()
+			s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL, BillingRWURL: backend.URL, BillingRWToken: "test"}, http.NotFoundHandler())
+			body := `{"serviceRef":"demo","name":"Demo","description":"Example","endpointRef":"endpoint","pricingMode":"fixed","p_manage_tenants":["other"],"p_owner_tenant":"other","p_actor":"other"}`
+			r := httptest.NewRequest(http.MethodPost, "/catalog/v1/services", strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer user")
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("X-RE8CH-Tenant", "other")
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			if role == "admin" {
+				if w.Code != http.StatusOK || w.Body.String() != `{"registered":true}` {
+					t.Fatalf("unexpected registration response: %d %s", w.Code, w.Body.String())
+				}
+			} else if w.Code != http.StatusForbidden {
+				t.Fatalf("expected forbidden, got %d %s", w.Code, w.Body.String())
+			}
+		})
 	}
 }
