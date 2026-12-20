@@ -25,3 +25,6 @@
 
 /index.html
   Cache-Control: no-cache
+
+/favicon.svg
+  Cache-Control: public, max-age=86400
