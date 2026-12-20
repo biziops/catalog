@@ -900,11 +900,11 @@ async function boot() {
 
 const base64url = bytes => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 async function startLogin() {
-  if (token()) { location.href = 'https://auth.re8ch.com/#profile'; return; }
+  if (token()) { location.href = 'https://auth.re8ch.com/#home'; return; }
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)));
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
   const state = base64url(crypto.getRandomValues(new Uint8Array(24)));
-  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state, book: location.hash === '#book', modelRoute: location.hash.match(/^#bifurcate(?:\/[a-f0-9-]{36})?$/i)?.[0] }));
+  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state, book: location.hash === '#book', back: /^#(services(\/[^#]*)?|api|statements)$/.test(location.hash) ? location.hash : '', modelRoute: location.hash.match(/^#bifurcate(?:\/[a-f0-9-]{36})?$/i)?.[0] }));
   const authorize = new URL(AUTH + '/oauth/authorize');
   authorize.search = new URLSearchParams({ response_type: 'code', client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', scope: 'openid profile', code_challenge: challenge, code_challenge_method: 'S256', state }).toString();
   location.assign(authorize);
@@ -926,8 +926,10 @@ async function finishLogin() {
   if (!response.ok || !session.access_token) throw Error(session.error_description || 'User Hub 登录失败');
   if (!session.access_token) throw Error('没有取得有效登录会话');
   sessionStorage.setItem(KEY, session.access_token);
+  window.catalogSession?.publish(session);
   if (pending.modelRoute) location.hash = pending.modelRoute;
   else if (pending.book) history.replaceState(null, '', '/#book');
+  else if (pending.back) history.replaceState(null, '', '/' + pending.back);
 }
 if (new URLSearchParams(location.search).has('explore')) {
   document.body.className = 'explorer';

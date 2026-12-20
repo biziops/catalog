@@ -2,7 +2,7 @@
 async function configureModel(screen, data, id) {
   const org = data.context.activeTenantRef;
   const member = data.context.memberships.find(m => m.tenantRef === org && m.status === 'active');
-  screen.innerHTML = '<a href="#services">← 组织服务</a><h1>Bifurcate · ' +
+  screen.innerHTML = '<a href="#statements">← 经营报表</a><h1>Bifurcate · ' +
     (id ? '配置消费配额' : '发布公开计量模型') + '</h1><p role="status"></p><section></section>';
   const status = screen.querySelector('p'), panel = screen.querySelector('section');
   if (!member || !['owner', 'admin', ...(id ? ['billing'] : [])].includes(member.role)) {

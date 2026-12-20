@@ -1,5 +1,5 @@
 /*
-  Content-Security-Policy: default-src 'self'; connect-src https://re8ch-strata-storage.apps.re8ch.com https://api.re8ch.com https://db-ro.re8ch.com https://db-rw.re8ch.com https://auth.re8ch.com; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; connect-src https://re8ch-strata-storage.apps.re8ch.com https://api.re8ch.com https://db-ro.re8ch.com https://db-rw.re8ch.com https://auth.re8ch.com; img-src 'self' data: https://brand-assets.re8ch.com; style-src 'self' 'unsafe-inline' https://brand-assets.re8ch.com; script-src 'self' https://brand-assets.re8ch.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
   Referrer-Policy: same-origin
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
@@ -9,4 +9,13 @@
   Cache-Control: public, max-age=300, must-revalidate
 
 /style.css
+  Cache-Control: public, max-age=300, must-revalidate
+
+/catalog.js
+  Cache-Control: public, max-age=300, must-revalidate
+
+/session.js
+  Cache-Control: public, max-age=300, must-revalidate
+
+/catalog.css
   Cache-Control: public, max-age=300, must-revalidate

@@ -3,27 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="description" content="RE8CH Catalog · 浏览组织公开服务、收入与退款，核对个人 GnuCash 账本。">
-<meta name="theme-color" content="#f8fafc" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b1220" media="(prefers-color-scheme: dark)">
-<title>服务与账本 · RE8CH Catalog</title>
+<meta name="description" content="RE8CH Catalog · 组织在 Catalog 上登记的服务、交付端点、计量接口与价格，以及个人账本。">
+<meta name="color-scheme" content="light dark">
+<meta name="darkreader-lock">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>服务目录 · RE8CH Catalog</title>
+<script src="/session.js?v=1"></script>
+<link rel="stylesheet" href="https://brand-assets.re8ch.com/dist/navigator/20261219-ea8c88d/re8ch-navigator.css">
+<link rel="stylesheet" href="https://brand-assets.re8ch.com/dist/footer/20261219-ea8c88d/re8ch-footer.css">
+<script type="module" src="https://brand-assets.re8ch.com/dist/navigator/20261219-ea8c88d/re8ch-navigator.js"></script>
+<script type="module" src="https://brand-assets.re8ch.com/dist/footer/20261219-ea8c88d/re8ch-footer.js"></script>
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/books.css">
+<link rel="stylesheet" href="/books.css?v=36">
+<link rel="stylesheet" href="/catalog.css?v=1">
 </head>
 <body class="books">
 <div id="workspace">
-<header><div class="wrap bar">
-<a class="brand" href="/"><svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true"><path fill="#ec622f" d="M2 8 18 0l16 8-16 8zM2 13l16 8 16-8v7l-16 8-16-8zm0 12 16 8 16-8v4l-16 7-16-7z"/></svg>biziops <span>Catalog</span></a>
-<nav><a href="#services">组织服务</a><a href="#book">个人账本</a><a href="/?explore">探索市场 ↗</a></nav>
-<button id="session">登录</button></div></header>
-<main class="wrap" id="screen" aria-live="polite">正在核对登录状态…</main>
-<footer class="wrap"><span>biziops · Bifurcate</span><a href="https://github.com/biziops/account-books/tree/main/books/bifurcate-software">查看会计科目 ↗</a></footer>
+<re8ch-navigator product="biziops" brand="RE8CH Catalog" home-href="https://re8ch.com/" glass-opacity="0.4" locale="zh-CN" language-mode="available" language-options='["zh-CN","en"]' links='[{"href":"#services","label":{"zh-CN":"服务目录","en":"Services","en-US":"Services"}},{"href":"#api","label":{"zh-CN":"调用接口","en":"API","en-US":"API"}},{"href":"#statements","label":{"zh-CN":"经营报表","en":"Statements","en-US":"Statements"}},{"href":"#book","label":{"zh-CN":"个人账本","en":"Personal book","en-US":"Personal book"}}]'></re8ch-navigator>
+<section class="hero wrap" id="hero" aria-labelledby="hero-title">
+<nav class="crumbs" aria-label="位置"><a href="https://auth.re8ch.com/#home" id="crumb-hub">User Hub</a><i>/</i><span>Catalog</span><i>/</i><span id="crumb-page">服务目录</span></nav>
+<div class="hero-row">
+<div class="hero-text"><h1 id="hero-title">服务目录</h1><p id="hero-sub">正在核对登录状态…</p></div>
+<div class="hero-tools" id="hero-tools">
+<label class="org-pick" id="org-pick" hidden><span>组织</span><select id="org"></select></label>
+<a class="ghost" id="switch-org" href="https://auth.re8ch.com/#organizations" hidden>在 User Hub 切换活动组织 ↗</a>
+<button id="session" type="button">登录</button>
 </div>
-<a href="/" id="back" hidden>← 服务与账本</a>
+</div>
+<div class="hero-views" id="hero-views" role="tablist" aria-label="本页分区" hidden></div>
+</section>
+<main class="wrap" id="screen" aria-live="polite"></main>
+<re8ch-footer language-mode="available" language-options='["zh-CN","en"]' locale="zh-CN"></re8ch-footer>
+</div>
+<dialog id="sheet" class="sheet" aria-labelledby="sheet-title"></dialog>
+<a href="/" id="back" hidden>← 服务目录</a>
 <main class="hive-stage" id="hive" aria-label="RE8CH Catalog"></main>
 <p class="hive-trail" id="trail" aria-live="polite"></p>
-<script src="/app.js?v=33" defer></script>
-<script src="/bifurcate.js?v=1" defer></script>
-<script src="/books.js?v=35" defer></script>
+<script src="/app.js?v=34" defer></script>
+<script src="/bifurcate.js?v=2" defer></script>
+<script src="/books.js?v=36" defer></script>
+<script src="/catalog.js?v=1" defer></script>
 </body>
 </html>
