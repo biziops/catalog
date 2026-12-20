@@ -10,7 +10,7 @@
   --c-ink:#f4f4f5;--c-muted:#a1a1aa;--c-accent:#38a8e6;--c-accent-hover:#5bb8ec;--c-accent-soft:#0b2a3b;
   --c-ok:#4ade80;--c-ok-bg:#0f2a19;--c-warn:#f5b454;--c-warn-bg:#2e2208;--c-inverse:#f4f4f5;--c-inverse-ink:#09090b;
   --c-shadow:0 24px 64px rgb(0 0 0/.7);--c-scrim:rgb(0 0 0/.6)}
-html{background:var(--c-bg)}
+:root{background:var(--c-bg)}
 body.books re8ch-navigator{--re8ch-nav-accent:#0a7fbe;--re8ch-nav-max-width:1160px}
 body.books re8ch-footer{--re8ch-footer-max-width:1160px;margin-top:auto}
 .books :focus-visible{outline:2px solid var(--c-accent);outline-offset:2px}
@@ -115,3 +115,55 @@ table.directory td .chip+code{display:inline;margin-left:8px}
 .method.get{border-color:var(--c-accent);color:var(--c-accent);background:var(--c-accent-soft)}
 .method.delete{border-color:currentColor;color:#c4372c}
 table.ops td code{word-break:break-all}
+
+/* User Hub glass shell: the same faint honeycomb behind the page, and the hero and the page
+   body as two clear glass panels. Tokens mirror re8ch/user-hub public/style.css; lens.js
+   reads the --lens-* knobs and redraws the honeycomb through each panel's rim. */
+:root,:root[data-theme=light]{--grid-line:#737373;--hex-field:.5;--glass:rgb(255 255 255/.5);--glass-strong:rgb(255 255 255/.82);--glass-edge:rgb(0 0 0/.1);
+  --lens:1;--lens-bevel:26;--lens-power:1.9;--lens-magnify:1.06;--lens-inner:.5;--lens-aberration:.14;--lens-specular:.75;--lens-shade:.22;--lens-light:-.5 -.86;--lens-fill:#ffffff}
+:root[data-theme=dark]{--grid-line:#a3a3a3;--glass:rgb(255 255 255/.06);--glass-strong:rgb(18 18 20/.82);--glass-edge:rgb(255 255 255/.18);--lens-fill:#060607}
+body.books{position:relative;background:transparent}
+body.books::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--grid-line);opacity:calc(var(--hex-field)*.7);
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M0 -16.17 14 -8.08 14 8.08 0 16.17 -14 8.08 -14 -8.08ZM28 -16.17 42 -8.08 42 8.08 28 16.17 14 8.08 14 -8.08ZM14 8.08 28 16.17 28 32.33 14 40.41 0 32.33 0 16.17ZM0 32.33 14 40.41 14 56.58 0 64.66 -14 56.58 -14 40.41ZM28 32.33 42 40.41 42 56.58 28 64.66 14 56.58 14 40.41Z' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0/28px 48.5px repeat;
+  mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='48.5' viewBox='0 0 28 48.5'%3E%3Cpath d='M0 -16.17 14 -8.08 14 8.08 0 16.17 -14 8.08 -14 -8.08ZM28 -16.17 42 -8.08 42 8.08 28 16.17 14 8.08 14 -8.08ZM14 8.08 28 16.17 28 32.33 14 40.41 0 32.33 0 16.17ZM0 32.33 14 40.41 14 56.58 0 64.66 -14 56.58 -14 40.41ZM28 32.33 42 40.41 42 56.58 28 64.66 14 56.58 14 40.41Z' fill='none' stroke='black'/%3E%3C/svg%3E") 0 0/28px 48.5px repeat}
+@media print{body.books::before{display:none}}
+.books .glass{border:1px solid var(--glass-edge);border-radius:16px;background:var(--glass);-webkit-backdrop-filter:blur(12px) saturate(1.4);backdrop-filter:blur(12px) saturate(1.4);box-shadow:0 1px 2px rgb(15 23 42/.04),0 8px 24px rgb(15 23 42/.06)}
+.books .hero.glass{background:var(--glass-strong);-webkit-backdrop-filter:none;backdrop-filter:none}
+:root[data-lens=on] .books .glass{background-color:var(--lens-fill);background-repeat:no-repeat;background-size:100% 100%;background-origin:border-box;-webkit-backdrop-filter:none;backdrop-filter:none}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.books .glass{background:var(--c-surface)}}
+
+/* Hero panel, laid out like User Hub's page heading. */
+.books .hero.glass{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:16px 20px;margin-top:20px;margin-bottom:16px;padding:24px}
+.hero .crumbs{margin-bottom:8px;font-size:12px}
+.hero .crumbs [aria-current=page]{color:var(--c-ink);font-weight:500}
+.hero h1{margin:0}
+.hero-text p{margin:4px 0 0}
+.hero-tools{justify-content:flex-end;gap:8px 12px}
+.hero-tools [hidden],.books [hidden]{display:none!important}
+.hero-tools input[type=search]{width:240px;height:32px;padding:0 12px;border:1px solid var(--c-line-strong);border-radius:8px;background:var(--c-surface);color:var(--c-ink);font:inherit;font-size:14px}
+.org-current{display:flex;align-items:center;gap:8px;font-size:14px}
+.org-current span{color:var(--c-muted);font-size:12px;white-space:nowrap}
+.org-current a{display:inline-flex;align-items:center;height:32px;padding:0 12px;border:1px solid var(--c-line-strong);border-radius:8px;background:var(--c-surface);color:var(--c-ink);text-decoration:none;white-space:nowrap;max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.org-current a:hover{border-color:var(--c-accent)}
+.books .text-button{border:0;background:none;padding:0 4px;height:32px;color:var(--c-accent);font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
+.books .text-button:hover{text-decoration:underline}
+.hero .hero-views{grid-column:1/-1;margin:0 -8px;gap:4px}
+.hero .hero-views button{border:0;border-radius:8px;background:none;color:var(--c-muted);padding:0 12px;min-height:32px}
+.hero .hero-views button:hover{background:var(--c-surface-2);color:var(--c-ink)}
+.hero .hero-views button[aria-selected=true]{background:var(--c-ink);color:var(--c-bg);font-weight:500}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+
+/* Page body panel; records inside sit on the stronger frosted fill, as in User Hub. */
+.books main#screen.glass{padding:24px;margin-bottom:48px}
+.books main#screen .card{background:var(--glass-strong);border-color:var(--c-line)}
+.toolbar{align-items:center}.toolbar .grow{flex:1}
+.toolbar .org-pick{display:flex;align-items:center;gap:8px}
+.toolbar .org-pick select{height:34px;padding:0 32px 0 12px}
+@media(max-width:760px){
+  .books .hero.glass{grid-template-columns:minmax(0,1fr);padding:16px}
+  .hero-tools{justify-content:flex-start}
+  .hero-tools input[type=search]{width:100%}
+  .books main#screen.glass{padding:16px}
+}
+.toolbar .org-pick span{white-space:nowrap}
+@media(max-width:640px){.toolbar{flex-wrap:wrap}.toolbar .org-pick{flex:1 1 100%}.toolbar .org-pick select{flex:1}.toolbar .grow{display:none}}

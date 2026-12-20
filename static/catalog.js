@@ -6,7 +6,7 @@
   if (!document.body.classList.contains('books')) return;
   const $id = (id) => document.getElementById(id);
   const screen = $id('screen'), sheet = $id('sheet'), views = $id('hero-views');
-  const orgSelect = $id('org'), orgPick = $id('org-pick'), switchOrg = $id('switch-org');
+  const orgSelect = $id('org'), orgPick = $id('org-pick'), switchOrg = $id('switch-org'), orgCurrent = $id('org-current'), search = $id('hero-search');
   const RPC = 'https://db-rw.re8ch.com/identity/rest/v1/rpc';
   const HUB = 'https://auth.re8ch.com/';
   const PAGE = 6;
@@ -85,7 +85,10 @@
       bifurcate: '用当前组织的钱包配置公开模型和计量预算。',
     };
     $id('hero-sub').textContent = subs[r.page];
-    switchOrg.hidden = !signedIn || r.page === 'api';
+    orgCurrent.hidden = !signedIn;
+    switchOrg.textContent = (active || '在 User Hub 选择') + ' ↗';
+    search.hidden = !(signedIn && r.page === 'services' && services?.length);
+    if (search.value !== filter.query) search.value = filter.query;
     orgPick.hidden = !(signedIn && r.page === 'services' && services?.length);
     if (!orgPick.hidden) {
       const owners = [...new Set(services.map((s) => s.owner_tenant_ref))];
@@ -174,8 +177,6 @@
     const pagesCount = Math.max(1, Math.ceil(rows.length / PAGE));
     filter.page = Math.min(filter.page, pagesCount - 1);
     const shown = rows.slice(filter.page * PAGE, filter.page * PAGE + PAGE);
-    const search = node('input', { type: 'search', placeholder: '搜索名称、服务编号、端点或计量接口', 'aria-label': '搜索服务', value: filter.query });
-    search.addEventListener('input', () => { filter.query = search.value; filter.page = 0; renderServices(); const again = screen.querySelector('input[type=search]'); again.focus(); again.setSelectionRange(again.value.length, again.value.length); });
     const table = node('table', { class: 'directory' },
       node('thead', {}, node('tr', {}, ['服务', '签发组织', '接口', '计价', '状态'].map((h) => node('th', { scope: 'col', text: h })))),
       node('tbody', {}, shown.map((s) => {
@@ -194,7 +195,7 @@
       node('button', { type: 'button', disabled: filter.page === 0, on: { click: () => { filter.page--; renderServices(); } } }, '上一页'),
       node('button', { type: 'button', disabled: filter.page >= pagesCount - 1, on: { click: () => { filter.page++; renderServices(); } } }, '下一页'));
     screen.replaceChildren(
-      node('div', { class: 'toolbar' }, search, node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
+      node('div', { class: 'toolbar' }, orgPick.hidden ? null : orgPick, node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
       rows.length ? node('div', { class: 'card table-card' }, table) : node('div', { class: 'card empty', text: services.length ? '没有符合条件的服务。' : '你的组织目前看不到任何已登记的服务。' }),
       rows.length > PAGE ? pager : null,
       node('p', { class: 'note', text: '服务由签发组织在 Catalog 登记；价格以人民币发布、以 Credits 结算。点一行查看端点、计量接口和调用方式。' }));
@@ -278,6 +279,12 @@
   }
 
   // ---- wiring ----
+  search.addEventListener('input', () => { filter.query = search.value; filter.page = 0; if (route().page === 'services' && !route().ref) renderServices(); });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || search.hidden || sheet.open) return;
+    const t = e.target; if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    e.preventDefault(); search.focus(); search.select();
+  });
   orgSelect.addEventListener('change', () => { filter.owner = orgSelect.value; filter.page = 0; render(); });
   window.addEventListener('hashchange', render);
   // books.js re-reads the book every 30 s; redraw the list only the first time so typing is not interrupted.

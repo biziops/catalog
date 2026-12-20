@@ -341,9 +341,9 @@
   window.addEventListener('hashchange',()=>{page=0;cursors=['start'];render();});
   window.addEventListener('pageshow',e=>{if(e.persisted){data=null;if(ours())screen.replaceChildren();token()?sync():welcome();}});
   // A session handed over by User Hub (or a sign-out in another tab) arrives without a reload.
-  window.addEventListener('catalog-session-change',()=>{if(token()){session.textContent='退出';data=null;render();sync();}else if(user||data)clear();else{session.textContent='登录';welcome();}});
+  window.addEventListener('catalog-session-change',()=>{if(token()){session.textContent='退出登录';data=null;render();sync();}else if(user||data)clear();else{session.textContent='登录';welcome();}});
   setInterval(()=>{if(!modelRoute()&&!document.querySelector('#images button:disabled, #harbor-access button:disabled')&&!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))sync();},30000);
   highlight();
   window.catalogReady=finishLogin();
-  window.catalogReady.then(()=>{if(!token())return welcome();session.textContent='退出';return sync();}).catch(()=>welcome('无法验证登录，请重新连接。'));
+  window.catalogReady.then(()=>{if(!token())return welcome();session.textContent='退出登录';return sync();}).catch(()=>welcome('无法验证登录，请重新连接。'));
 })();
