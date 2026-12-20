@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["self-hosted","Linux","X64","r640","untrusted-build"]') }}
+    runs-on: ubuntu-24.04
     outputs:
       artifact-digest: ${{ steps.artifact.outputs.artifact-digest }}
     steps:
@@ -57,7 +57,7 @@ jobs:
   publish:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
-    runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
+    runs-on: ubuntu-24.04
     environment:
       name: production
       url: https://catalog.re8ch.com
@@ -87,7 +87,7 @@ jobs:
   verify-production:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [build, publish]
-    runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
+    runs-on: ubuntu-24.04
     environment:
       name: production
       url: https://catalog.re8ch.com
@@ -137,7 +137,7 @@ jobs:
   report-production:
     if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: [build, publish, verify-production]
-    runs-on: [self-hosted, Linux, X64, r640, untrusted-build]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: write
