@@ -16,18 +16,19 @@
     '<option value="'+i+'" '+(key===picked?'selected':'')+'>'+esc(name)+'</option>').join('');
   const metric = (label, value) => '<div><small>'+label+'</small><strong>'+esc(value)+'</strong></div>';
   const table = (headers,rows) => '<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
-  function highlight(){
-    document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('selected',a.hash===(book()?'#book':'#services')));
-  }
+  // Pages owned here; catalog.js owns #services and #api. The navigator marks the current link.
+  const ours = () => /^#(book|statements|bifurcate)(\/|$)/.test(location.hash);
+  function highlight(){}
   function welcome(message=''){
-    screen.innerHTML='<section class="welcome"><div><small>BIZIOPS &nbsp; / &nbsp; CATALOG</small><h1>'+
-      (modelRoute()?'Bifurcate 资源配置':book()?'个人账本':'服务与账本')+'</h1><p>'+(modelRoute()?'登录后使用当前组织的钱包配置公开模型和计量预算。':book()?'查看每笔 Credit 的去向，核对可用余额和预留额度。':'切换组织，查看公开服务的收入、退款和平台费。<br>打开个人账本，逐笔核对 Credit 流水。')+
+    if(!ours())return;
+    screen.innerHTML='<section class="welcome card gate"><div><h2>'+
+      (modelRoute()?'登录后配置 Bifurcate 资源':book()?'登录后查看个人账本':'登录后查看经营报表')+'</h2><p>'+(modelRoute()?'使用当前组织的钱包配置公开模型和计量预算。':book()?'查看每笔 Credit 的去向，核对可用余额和预留额度。':'切换组织，查看公开服务的收入、退款和平台费。')+
       '</p><button class="primary" id="enter">通过 User Hub 登录　↗</button><p role="status">'+esc(message)+'</p></div><img src="/register.svg" alt=""></section>';
     $('#enter').onclick=signIn;
   }
   function render(){
-    highlight();
-    if (!data) {if (!token()) welcome();return;}
+    if(!ours())return;
+    if (!data) {if (!token()) welcome(); else screen.innerHTML=empty('正在读取账本…');return;}
     if(modelRoute()) return configureModel(screen, data, modelRoute()[1]);
     const memberships = user.memberships.filter(m=>m.status==='active');
     if(!memberships.some(m=>m.tenantRef===org)) org=memberships.find(m=>m.tenantRef===user.activeTenantRef)?.tenantRef || memberships[0]?.tenantRef;
@@ -37,8 +38,7 @@
     wallet=current?.id;
     const choices=book()?wallets.map(w=>[w.id,w.unit]):memberships.map(m=>[m.tenantRef,m.displayName||m.tenantRef]);
     const items=org?data.services.filter(s=>s.org===org):[];
-    screen.innerHTML='<div class="heading"><div><small>'+(book()?'GNUCASH　 /　 PERSONAL':'CATALOG　 /　 ORGANIZATION')+
-      '</small><h1>'+(book()?'个人账本':'组织服务')+'</h1></div><div class="actions">'+
+    screen.innerHTML='<div class="heading"><div class="actions">'+
       (choices.length?'<label>'+(book()?'账户':'组织')+' <select id="pick">'+options(choices,book()?wallet:org)+'</select></label>':'')+
       '<a href="#bifurcate">Bifurcate 资源配置</a><button id="reload">↻ 刷新</button></div></div><div id="panel"></div><p class="stamp">GnuCash · '+esc(date(data.asOf))+' 更新　/　每 30 秒刷新</p>';
     if($('#pick')) $('#pick').onchange=e=>{
@@ -316,7 +316,7 @@
   }
   function clear(){
     generation++;user=data=org=wallet=currency=null;page=0;cursors=['start'];query='';busy=false;
-    sessionStorage.removeItem(KEY);session.textContent='登录';welcome();
+    window.catalogSession?.clear();session.textContent='登录';welcome();
   }
   async function sync(){
     if(!token()||busy)return;
@@ -327,6 +327,7 @@
       if(version!==generation)return;
       if(!u?.userId||!Array.isArray(u.memberships)||!d.asOf||!Array.isArray(d.journal)||!Array.isArray(d.services))throw Error('invalid book');
       user=u;data=d;render();
+      window.dispatchEvent(new CustomEvent('catalog-book',{detail:d}));
     }catch(e){
       if(version!==generation)return;
       user=data=null;
@@ -338,8 +339,11 @@
   async function signIn(){try{await startLogin();}catch{welcome('无法连接 User Hub，请重试。');}}
   session.onclick=()=>token()?clear():signIn();
   window.addEventListener('hashchange',()=>{page=0;cursors=['start'];render();});
-  window.addEventListener('pageshow',e=>{if(e.persisted){data=null;screen.replaceChildren();token()?sync():welcome();}});
+  window.addEventListener('pageshow',e=>{if(e.persisted){data=null;if(ours())screen.replaceChildren();token()?sync():welcome();}});
+  // A session handed over by User Hub (or a sign-out in another tab) arrives without a reload.
+  window.addEventListener('catalog-session-change',()=>{if(token()){session.textContent='退出';data=null;render();sync();}else if(user||data)clear();else{session.textContent='登录';welcome();}});
   setInterval(()=>{if(!modelRoute()&&!document.querySelector('#images button:disabled, #harbor-access button:disabled')&&!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))sync();},30000);
   highlight();
-  finishLogin().then(()=>{highlight();if(!token())return welcome();session.textContent='退出';return sync();}).catch(()=>welcome('无法验证登录，请重新连接。'));
+  window.catalogReady=finishLogin();
+  window.catalogReady.then(()=>{if(!token())return welcome();session.textContent='退出';return sync();}).catch(()=>welcome('无法验证登录，请重新连接。'));
 })();

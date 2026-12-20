@@ -51,9 +51,14 @@ boundary is reserved for channel integrations and recharge orchestration.
 python3 -m http.server 8080 --directory static
 ```
 
-The optional bearer connector uses tab-scoped `sessionStorage`, never
-`localStorage`. Anonymous visitors see an explicit preview and the API contract,
-not synthetic billing records. Cloudflare Pages project `re8ch-catalog` and
+Pages read the access token from tab-scoped `sessionStorage`. `static/session.js` keeps it in
+step with the shared Re8ch navigator session (`re8ch.gotrue.session.v1` in `localStorage`, the
+navigator's own contract): a session User Hub hands over through the navigator's User Hub button
+signs Catalog in without a redirect, Catalog's own OAuth PKCE sign-in is handed to the navigator,
+and signing out of Catalog clears both copies without signing out of User Hub. Catalog never
+refreshes a handed-over session, because rotating User Hub's refresh token would revoke User
+Hub's own session; an expired session is dropped. Anonymous visitors see a sign-in prompt and the
+API contract, not synthetic records. Cloudflare Pages project `re8ch-catalog` and
 EdgeOne Pages both publish `static/`.
 
 Pull requests validate and package `static/` on a GitHub-hosted runner. After a
@@ -73,7 +78,9 @@ does not accept the Pages preview as a substitute for `catalog.re8ch.com`.
 
 ## Financial workspace
 
-The default route shows published services for a selected verified membership. Switching the view does not mutate the global active organization used by the market. The personal register is available at /#book. POST billing_wallets and my_journal on the Identity PostgREST RPC base. Membership and wallet data share a verified GoTrue session. Resource monitoring calls bifurcate_resource_quotas and bifurcate_resource_usage separately. Monetary atoms stay strings until BigInt formatting; never sum different units. The book view follows native journal cursors for all personal splits and running balances. Period reports use scoped allocation windows, organization Credit positions and cash pool receipts. Reports follow [account-books](https://github.com/biziops/account-books/tree/main/books/bifurcate-software). Net receipts exclude unattributed costs. The prior marketplace remains available at /?explore.
+The page shell is the shared Re8ch `<re8ch-navigator>` and `<re8ch-footer>` from `brand-assets.re8ch.com`, pinned to the same release as User Hub; page links go through the navigator's `links` attribute and the page head (breadcrumb, title, organization context, sections) is bound to the content. Light and dark tokens in `static/catalog.css` follow the navigator's theme.
+
+The default route `/#services` is the service directory: every service `catalog_services` returns for the signed-in user, filterable by issuing organization and kind, six rows per page. `/#services/<service_ref>` opens a service's delivery endpoint, metering interfaces with unit prices, price version, visible settlements and how to call it. `/#api` lists the native Catalog RPCs. Catalog registers one `endpoint_ref` per service; per-service API operations are not registered yet. Organization statements moved to `/#statements`. Switching the view does not mutate the global active organization used by the market. The personal register is available at /#book. POST billing_wallets and my_journal on the Identity PostgREST RPC base. Membership and wallet data share a verified GoTrue session. Resource monitoring calls bifurcate_resource_quotas and bifurcate_resource_usage separately. Monetary atoms stay strings until BigInt formatting; never sum different units. The book view follows native journal cursors for all personal splits and running balances. Period reports use scoped allocation windows, organization Credit positions and cash pool receipts. Reports follow [account-books](https://github.com/biziops/account-books/tree/main/books/bifurcate-software). Net receipts exclude unattributed costs. The prior marketplace remains available at /?explore.
 
 ## Distribution
 
