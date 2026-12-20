@@ -111,3 +111,7 @@ table.directory td .chip+code{display:inline;margin-left:8px}
   .books .pager{flex-wrap:wrap}
 }
 @keyframes sheet-up{from{transform:translateY(24px);opacity:0}}
+.method{display:inline-block;min-width:56px;text-align:center;font:600 12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;padding:0 6px;border-radius:6px;border:1px solid var(--c-line-strong);color:var(--c-ink)}
+.method.get{border-color:var(--c-accent);color:var(--c-accent);background:var(--c-accent-soft)}
+.method.delete{border-color:currentColor;color:#c4372c}
+table.ops td code{word-break:break-all}

@@ -170,7 +170,7 @@
     const q = filter.query.trim().toLowerCase();
     const rows = services.filter((s) => (filter.owner === 'all' || s.owner_tenant_ref === filter.owner)
       && (filter.kind === 'all' || s.service_kind === filter.kind)
-      && (!q || [s.name, s.service_ref, s.endpoint_ref, s.description, ...(s.price?.components || []).map((c) => c.meter_code)].join(' ').toLowerCase().includes(q)));
+      && (!q || [s.name, s.service_ref, s.endpoint_ref, s.description, ...(s.price?.components || []).map((c) => c.meter_code), ...(s.interfaces || []).map((o) => o.method + ' ' + o.path + ' ' + (o.summary || ''))].join(' ').toLowerCase().includes(q)));
     const pagesCount = Math.max(1, Math.ceil(rows.length / PAGE));
     filter.page = Math.min(filter.page, pagesCount - 1);
     const shown = rows.slice(filter.page * PAGE, filter.page * PAGE + PAGE);
@@ -185,7 +185,7 @@
           node('td', { 'data-label': '服务' }, node('b', { text: s.name || s.service_ref }), node('code', { text: s.service_ref })),
           node('td', { 'data-label': '签发组织' }, orgName(s.owner_tenant_ref), node('small', { text: kinds[s.service_kind] || s.service_kind })),
           node('td', { 'data-label': '接口' }, node('span', { class: 'chip ' + kind, text: kind === 'https' ? 'HTTPS 端点' : kind === 'finops' ? '平台计量' : '端点' }),
-            node('small', { text: comps.length ? comps.length + ' 个计量接口' : '无计量接口' })),
+            node('small', { text: [s.interfaces?.length ? s.interfaces.length + ' 个接口操作' : '', comps.length ? comps.length + ' 个计量接口' : '无计量接口'].filter(Boolean).join(' · ') })),
           node('td', { 'data-label': '计价' }, modes[s.pricing_mode] || s.pricing_mode, node('small', { text: s.price ? 'v' + s.price.version : '未发布价格' })),
           node('td', { 'data-label': '状态' }, node('span', { class: 'pill ' + tone, text: label }), s.can_manage ? node('small', { text: '你可管理' }) : null));
       })));
@@ -205,7 +205,7 @@
     if (!s) {
       sheet.replaceChildren(node('header', {}, node('h2', { id: 'sheet-title', text: '找不到这个服务' }), closeButton()),
         node('p', { text: '服务编号 ' + ref + ' 不在你可见的目录里。它可能已下架，或你当前的组织没有权限。' }));
-    } else sheet.replaceChildren(...detail(s));
+    } else sheet.replaceChildren(...detail(s).flat(Infinity).filter(Boolean));
     if (!sheet.open) sheet.showModal();
     sheet.scrollTop = 0;
   }
@@ -214,7 +214,7 @@
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
 
   function detail(s) {
-    const [tone, label] = status(s), kind = endpointKind(s.endpoint_ref), comps = s.price?.components || [];
+    const [tone, label] = status(s), kind = endpointKind(s.endpoint_ref), comps = s.price?.components || [], ops = Array.isArray(s.interfaces) ? s.interfaces : [];
     const copy = node('button', { type: 'button', class: 'sm', on: { click: () => navigator.clipboard?.writeText(s.service_ref).then(() => { copy.textContent = '已复制'; }) } }, '复制编号');
     const facts = [['签发组织', orgName(s.owner_tenant_ref)], ['类型', kinds[s.service_kind] || s.service_kind], ['计价模式', modes[s.pricing_mode] || s.pricing_mode],
       ['生命周期', lifecycles[s.lifecycle] || s.lifecycle], ['可购买', s.purchasable ? '是' : '否（需已发布且健康）']];
@@ -228,7 +228,13 @@
       node('h3', { text: '交付端点' }),
       node('div', { class: 'endpoint' }, node('span', { class: 'chip ' + kind, text: kind === 'https' ? 'HTTPS' : kind === 'finops' ? '平台计量键' : '端点' }),
         kind === 'https' ? node('a', { href: s.endpoint_ref, target: '_blank', rel: 'noopener noreferrer', text: s.endpoint_ref + ' ↗' }) : node('code', { text: s.endpoint_ref })),
-      node('p', { class: 'note', text: kind === 'finops' ? '由平台网关按下面的计量接口记账，不对外暴露独立 URL。' : 'Catalog 只登记一个交付端点；该服务的具体 API 操作尚未在 Catalog 登记。' }),
+      node('p', { class: 'note', text: kind === 'finops' ? '由平台网关按下面的计量接口记账，不对外暴露独立 URL。' : ops.length ? '下面的接口操作相对于这个端点。' : 'Catalog 只登记一个交付端点；签发组织还没有登记具体的接口操作。' }),
+      ops.length ? [node('h3', { text: `接口操作（${ops.length}）` }),
+        node('div', { class: 'card table-card' }, node('table', { class: 'ops' },
+          node('thead', {}, node('tr', {}, ['方法', '路径', '说明'].map((h) => node('th', { text: h })))),
+          node('tbody', {}, ops.map((o) => node('tr', {}, node('td', {}, node('span', { class: 'method ' + String(o.method).toLowerCase(), text: o.method })),
+            node('td', {}, node('code', { text: o.path })), node('td', { text: o.summary || '' })))))),
+        s.interface_source && /^https:\/\//.test(s.interface_source) ? node('p', { class: 'note' }, '完整契约：', node('a', { href: s.interface_source, target: '_blank', rel: 'noopener noreferrer', text: s.interface_source + ' ↗' })) : null] : null,
       node('h3', { text: '计量接口与单价' }),
       comps.length || s.price?.fixed_amount_minor != null ? node('div', { class: 'card table-card' }, node('table', {},
         node('thead', {}, node('tr', {}, ['计量接口', '单价'].map((h) => node('th', { text: h })))),
