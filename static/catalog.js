@@ -279,7 +279,12 @@
   window.addEventListener('catalog-session-change', () => { book = null; services = null; load(); });
   window.addEventListener('re8ch-theme-change', () => hero());
   // books.js finishes any OAuth return first; wait for it before the first read.
-  const start = () => (window.catalogReady || Promise.resolve()).then(load, load);
+  // User Hub links here with ?signin=hub: the person is signed in there and has consented, so
+  // sign in straight away instead of showing a sign-in prompt. The flag is dropped from the address first.
+  const fromHub = new URLSearchParams(location.search).get('signin') === 'hub';
+  if (fromHub) history.replaceState(null, '', location.pathname + location.hash);
+  const start = () => (window.catalogReady || Promise.resolve())
+    .then(() => (fromHub && !token() ? startLogin() : load()), load);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
   hero();
 })();
