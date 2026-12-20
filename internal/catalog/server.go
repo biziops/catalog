@@ -330,6 +330,10 @@ func (s *Server) services(w http.ResponseWriter, r *http.Request) {
 	status, data := s.rpc(r, false, "billing_services_list", actorPayload(ctx))
 	relay(w, status, data)
 }
+func serviceManagement(ctx identityContext) map[string]any {
+	return map[string]any{"p_actor": ctx.UserID, "p_manage_tenants": []string{ctx.ActiveTenantRef}}
+}
+
 func (s *Server) registerService(w http.ResponseWriter, r *http.Request) {
 	ctx, ok := requireContext(s, w, r)
 	if !ok {
@@ -370,7 +374,12 @@ func (s *Server) updateService(w http.ResponseWriter, r *http.Request) {
 		write(w, 400, map[string]string{"error": "invalid JSON"})
 		return
 	}
-	p := merge(actorPayload(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_name": v["name"], "p_description": v["description"], "p_endpoint_ref": v["endpointRef"], "p_pricing_mode": v["pricingMode"], "p_lifecycle": v["lifecycle"]})
+	// Only the publication RPC verifies pricing and provider health.
+	if v["lifecycle"] != "paused" && v["lifecycle"] != "retired" {
+		write(w, 400, map[string]string{"error": "draft changes require paused or retired lifecycle"})
+		return
+	}
+	p := merge(serviceManagement(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_name": v["name"], "p_description": v["description"], "p_endpoint_ref": v["endpointRef"], "p_pricing_mode": v["pricingMode"], "p_lifecycle": v["lifecycle"]})
 	status, data := s.rpc(r, true, "billing_service_update", p)
 	relay(w, status, data)
 }
@@ -382,8 +391,12 @@ func (s *Server) publishPrice(w http.ResponseWriter, r *http.Request) {
 	if !requireRole(ctx, w, "admin") {
 		return
 	}
-	v, _ := decode(r)
-	p := merge(actorPayload(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_fixed_amount_minor": v["fixedAmountMinor"], "p_components": v["components"], "p_source_ref": v["sourceRef"], "p_pricing_admin": false})
+	v, err := decode(r)
+	if err != nil || v == nil {
+		write(w, 400, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	p := merge(serviceManagement(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_fixed_amount_minor": v["fixedAmountMinor"], "p_components": v["components"], "p_source_ref": v["sourceRef"], "p_pricing_admin": false})
 	status, data := s.rpc(r, true, "billing_service_publish_price", p)
 	relay(w, status, data)
 }
@@ -395,8 +408,12 @@ func (s *Server) putDependency(w http.ResponseWriter, r *http.Request) {
 	if !requireRole(ctx, w, "admin") {
 		return
 	}
-	v, _ := decode(r)
-	p := merge(actorPayload(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_dependency_service_ref": v["dependencyServiceRef"], "p_relationship": v["relationship"]})
+	v, err := decode(r)
+	if err != nil || v == nil {
+		write(w, 400, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	p := merge(serviceManagement(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_dependency_service_ref": v["dependencyServiceRef"], "p_relationship": v["relationship"]})
 	status, data := s.rpc(r, true, "billing_service_dependency_put", p)
 	relay(w, status, data)
 }
@@ -434,7 +451,7 @@ func (s *Server) publishService(w http.ResponseWriter, r *http.Request) {
 	if !requireRole(ctx, w, "admin") {
 		return
 	}
-	p := merge(actorPayload(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_lifecycle": "published"})
+	p := map[string]any{"p_actor": ctx.UserID, "p_tenants": []string{ctx.ActiveTenantRef}, "p_service_ref": serviceRef(r), "p_lifecycle": "published"}
 	status, data := s.rpc(r, true, "billing_service_publish", p)
 	relay(w, status, data)
 }
