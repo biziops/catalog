@@ -73,6 +73,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /catalog/v1/services/{serviceRef}/prices", s.publishPrice)
 	mux.HandleFunc("POST /catalog/v1/services/{serviceRef}/dependencies", s.putDependency)
 	mux.HandleFunc("POST /catalog/v1/services/{serviceRef}/publish", s.publishService)
+	mux.HandleFunc("PUT /catalog/v1/services/{serviceRef}/interfaces", s.putInterfaces)
 	mux.HandleFunc("GET /catalog/v1/resources", s.resources)
 	mux.HandleFunc("POST /catalog/v1/resources", s.createResource)
 	mux.HandleFunc("POST /catalog/v1/quotes", s.quote)
@@ -397,6 +398,32 @@ func (s *Server) putDependency(w http.ResponseWriter, r *http.Request) {
 	v, _ := decode(r)
 	p := merge(actorPayload(ctx), map[string]any{"p_service_ref": serviceRef(r), "p_dependency_service_ref": v["dependencyServiceRef"], "p_relationship": v["relationship"]})
 	status, data := s.rpc(r, true, "billing_service_dependency_put", p)
+	relay(w, status, data)
+}
+
+// putInterfaces replaces the API operations the active organization declares for its own service.
+// Only that organization is passed as manageable, whatever the body or headers claim.
+func (s *Server) putInterfaces(w http.ResponseWriter, r *http.Request) {
+	ctx, ok := requireContext(s, w, r)
+	if !ok {
+		return
+	}
+	if !requireRole(ctx, w, "admin") {
+		return
+	}
+	v, e := decode(r)
+	if e != nil {
+		write(w, 400, map[string]string{"error": "invalid JSON"})
+		return
+	}
+	p := map[string]any{
+		"p_actor":          ctx.UserID,
+		"p_manage_tenants": []string{ctx.ActiveTenantRef},
+		"p_service_ref":    serviceRef(r),
+		"p_interfaces":     v["interfaces"],
+		"p_source":         v["source"],
+	}
+	status, data := s.rpc(r, true, "billing_service_interfaces_set", p)
 	relay(w, status, data)
 }
 func (s *Server) publishService(w http.ResponseWriter, r *http.Request) {

@@ -276,3 +276,48 @@ func TestRegisterServiceUsesOnlyActiveAdminOrganization(t *testing.T) {
 		})
 	}
 }
+
+func TestPutInterfacesUsesOnlyActiveAdminOrganization(t *testing.T) {
+	for _, role := range []string{"admin", "viewer"} {
+		t.Run(role, func(t *testing.T) {
+			const actor = "00000000-0000-4000-8000-000000000001"
+			mux := http.NewServeMux()
+			mux.HandleFunc("/user", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintf(w, `{"id":%q}`, actor) })
+			mux.HandleFunc("/rpc/my_tenant_runtime_contexts", func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprintf(w, `[{"tenant_ref":"other","tenant_role":"admin","is_active":false},{"tenant_ref":"current","tenant_role":%q,"is_active":true}]`, role)
+			})
+			mux.HandleFunc("POST /rpc/billing_service_interfaces_set", func(w http.ResponseWriter, r *http.Request) {
+				if role != "admin" {
+					t.Errorf("unexpected billing write for %s", role)
+				}
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				want := map[string]any{
+					"p_actor": actor, "p_manage_tenants": []any{"current"}, "p_service_ref": "current/demo",
+					"p_interfaces": []any{map[string]any{"method": "GET", "path": "/v1/items"}}, "p_source": "https://demo.apps.re8ch.com/openapi.json",
+				}
+				if !reflect.DeepEqual(payload, want) {
+					t.Errorf("unexpected interfaces payload: %#v", payload)
+				}
+				io.WriteString(w, `{"service_ref":"current/demo"}`)
+			})
+			backend := httptest.NewServer(mux)
+			defer backend.Close()
+			s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL, BillingRWURL: backend.URL, BillingRWToken: "test"}, http.NotFoundHandler())
+			body := `{"interfaces":[{"method":"GET","path":"/v1/items"}],"source":"https://demo.apps.re8ch.com/openapi.json","p_manage_tenants":["other"]}`
+			r := httptest.NewRequest(http.MethodPut, "/catalog/v1/services/current%2Fdemo/interfaces", strings.NewReader(body))
+			r.Header.Set("Authorization", "Bearer user")
+			r.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			if role == "admin" && w.Code != http.StatusOK {
+				t.Fatalf("unexpected response: %d %s", w.Code, w.Body.String())
+			}
+			if role != "admin" && w.Code != http.StatusForbidden {
+				t.Fatalf("expected forbidden, got %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
+}
