@@ -51,6 +51,8 @@
     el.append(...kids.flat(Infinity).filter((x) => x != null && x !== false));
     return el;
   };
+  // replaceChildren turns null into the text "null"; drop empty slots first.
+  const put = (...kids) => screen.replaceChildren(...kids.flat(Infinity).filter((x) => x != null && x !== false));
   const yuan = (minor) => {
     if (minor == null) return null;
     const n = BigInt(String(minor)), neg = n < 0n, d = (neg ? -n : n).toString().padStart(3, '0');
@@ -65,6 +67,14 @@
   const endpointKind = (ref) => /^https:\/\//i.test(ref || '') ? 'https' : /^finops:/.test(ref || '') ? 'finops' : 'other';
   const status = (s) => s.lifecycle !== 'published' ? ['warn', lifecycles[s.lifecycle] || s.lifecycle]
     : s.provider_healthy ? ['ok', '运行正常'] : ['muted', '健康待确认'];
+
+  // Services after the organization filter and search, before the section (kind) filter:
+  // the section tabs count these, so a tab's number is what clicking it shows.
+  const visible = () => {
+    const q = filter.query.trim().toLowerCase();
+    return (services || []).filter((s) => (filter.owner === 'all' || s.owner_tenant_ref === filter.owner)
+      && (!q || [s.name, s.service_ref, s.endpoint_ref, s.description, ...(s.price?.components || []).map((c) => c.meter_code), ...(s.interfaces || []).map((o) => o.method + ' ' + o.path + ' ' + (o.summary || ''))].join(' ').toLowerCase().includes(q)));
+  };
 
   // ---- hero (bound to the page: breadcrumb, title, context, sections) ----
   function hero() {
@@ -105,10 +115,10 @@
     // Section buttons only where a page has sections; the navigator carries the page level.
     views.replaceChildren();
     if (r.page === 'services' && signedIn && new Set((services || []).map((s) => s.service_kind)).size > 1) {
-      const counts = { all: services.length };
-      for (const s of services) counts[s.service_kind] = (counts[s.service_kind] || 0) + 1;
+      const seen = visible(), counts = { all: seen.length }, present = new Set(services.map((s) => s.service_kind));
+      for (const s of seen) counts[s.service_kind] = (counts[s.service_kind] || 0) + 1;
       for (const [k, label] of [['all', '全部'], ...Object.entries(kinds)]) {
-        if (k !== 'all' && !counts[k]) continue;
+        if (k !== 'all' && !present.has(k)) continue;
         views.append(node('button', { type: 'button', role: 'tab', 'aria-selected': String(filter.kind === k),
           on: { click: () => { filter.kind = k; filter.page = 0; render(); } } }, label, node('span', { text: String(counts[k] || 0) })));
       }
@@ -154,7 +164,7 @@
   }
 
   function signedOut() {
-    screen.replaceChildren(node('section', { class: 'card gate' },
+    put(node('section', { class: 'card gate' },
       node('h2', { text: '登录后查看组织服务' }),
       node('p', { text: '服务目录只显示你的组织有权看到的服务。登录通过 User Hub 完成，Catalog 不保存你的密码。' }),
       node('div', { class: 'row' },
@@ -166,14 +176,11 @@
   function renderServices() {
     if (!token()) return signedOut();
     if (failure) {
-      return screen.replaceChildren(node('section', { class: 'card gate' }, node('h2', { text: '暂时读不到' }), node('p', { text: failure }),
+      return put(node('section', { class: 'card gate' }, node('h2', { text: '暂时读不到' }), node('p', { text: failure }),
         node('div', { class: 'row' }, node('button', { type: 'button', on: { click: load } }, '重试'))));
     }
-    if (!services) return screen.replaceChildren(node('div', { class: 'card empty', text: '正在读取服务目录…' }));
-    const q = filter.query.trim().toLowerCase();
-    const rows = services.filter((s) => (filter.owner === 'all' || s.owner_tenant_ref === filter.owner)
-      && (filter.kind === 'all' || s.service_kind === filter.kind)
-      && (!q || [s.name, s.service_ref, s.endpoint_ref, s.description, ...(s.price?.components || []).map((c) => c.meter_code), ...(s.interfaces || []).map((o) => o.method + ' ' + o.path + ' ' + (o.summary || ''))].join(' ').toLowerCase().includes(q)));
+    if (!services) return put(node('div', { class: 'card empty', text: '正在读取服务目录…' }));
+    const rows = visible().filter((s) => filter.kind === 'all' || s.service_kind === filter.kind);
     const pagesCount = Math.max(1, Math.ceil(rows.length / PAGE));
     filter.page = Math.min(filter.page, pagesCount - 1);
     const shown = rows.slice(filter.page * PAGE, filter.page * PAGE + PAGE);
@@ -194,7 +201,7 @@
       node('span', { text: rows.length ? `第 ${filter.page + 1} / ${pagesCount} 页 · 共 ${rows.length} 个` : '' }),
       node('button', { type: 'button', disabled: filter.page === 0, on: { click: () => { filter.page--; renderServices(); } } }, '上一页'),
       node('button', { type: 'button', disabled: filter.page >= pagesCount - 1, on: { click: () => { filter.page++; renderServices(); } } }, '下一页'));
-    screen.replaceChildren(
+    put(
       node('div', { class: 'toolbar' }, orgPick.hidden ? null : orgPick, node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
       rows.length ? node('div', { class: 'card table-card' }, table) : node('div', { class: 'card empty', text: services.length ? '没有符合条件的服务。' : '你的组织目前看不到任何已登记的服务。' }),
       rows.length > PAGE ? pager : null,
@@ -263,7 +270,7 @@
   }
 
   function renderApi() {
-    screen.replaceChildren(
+    put(
       node('section', { class: 'card' },
         node('h2', { text: '接口地址' }), node('pre', { text: RPC + '/<接口名>' }),
         node('p', { class: 'note', text: '全部为 POST，请求体是 JSON。Authorization 使用 User Hub 签发的 Bearer 会话；当前组织和权限在服务端核实，浏览器传来的组织头不会被采信。' })),

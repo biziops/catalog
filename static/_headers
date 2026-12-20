@@ -20,9 +20,6 @@
 /catalog.css
   Cache-Control: public, max-age=300, must-revalidate
 
-/lens.js
-  Cache-Control: public, max-age=300, must-revalidate
-
 /
   Cache-Control: no-cache
 
