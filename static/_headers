@@ -20,11 +20,11 @@
 /catalog.css
   Cache-Control: public, max-age=300, must-revalidate
 
-/lens.js
-  Cache-Control: public, max-age=300, must-revalidate
-
 /
   Cache-Control: no-cache
 
 /index.html
   Cache-Control: no-cache
+
+/favicon.svg
+  Cache-Control: public, max-age=86400
