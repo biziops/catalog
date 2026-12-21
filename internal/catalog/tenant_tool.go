@@ -15,7 +15,7 @@ const tenantEndpoint = "https://tools.service.re8ch.com/tenant-native/mcp"
 // from their verified membership, never from the browser's routing headers.
 func (s *Server) tenantTool(r *http.Request, tenant, name string, args map[string]any) (map[string]any, *apiError) {
 	switch name {
-	case "service_instance_list", "service_instance_plan", "service_instance_create", "tenant_self_service_capabilities", "tenant_namespace_create", "tenant_claim_get", "tenant_claim_plan", "tenant_claim_create", "tenant_claim_update", "runtime_image_build", "tenant_kubernetes_get", "tenant_kubernetes_apply":
+	case "service_binding_create", "service_instance_list", "service_instance_plan", "service_instance_create", "tenant_self_service_capabilities", "tenant_namespace_create", "tenant_claim_get", "tenant_claim_plan", "tenant_claim_create", "tenant_claim_update", "runtime_image_build", "tenant_kubernetes_get", "tenant_kubernetes_apply":
 	default:
 		return nil, fail(403, "unsupported tenant operation")
 	}

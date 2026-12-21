@@ -52,3 +52,20 @@ func TestRegistryPrepare(t *testing.T) {
 		t.Fatal(step)
 	}
 }
+
+func TestPullInstance(t *testing.T) {
+	access := workloadObject{"project": "p", "credentialVerified": true}
+	row := workloadObject{"metadata": workloadObject{"name": "robot", "generation": 1.0}, "spec": workloadObject{"tenantRef": "org", "plan": "build-push", "lifecycle": "Requested", "serviceClass": "registry.harbor.v1", "parameters": workloadObject{"project": "p"}}, "status": workloadObject{"observedGeneration": 1.0, "phase": "Ready", "access": access}}
+	result := workloadObject{"tenantRef": "org", "instances": []any{row}}
+	if pullInstance(result, "org", "p") != "" {
+		t.Fatal("push only")
+	}
+	access["pullCredentialVerified"] = true
+	if pullInstance(result, "org", "p") != "robot" || pullInstance(result, "org", "other") != "" || pullInstance(result, "other", "p") != "" {
+		t.Fatal("wrong scope")
+	}
+	result["instances"] = []any{row, row}
+	if pullInstance(result, "org", "p") != "" {
+		t.Fatal("ambiguous")
+	}
+}

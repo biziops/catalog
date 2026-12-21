@@ -84,3 +84,54 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 	}
 	write(w, 202, map[string]any{"tenantRef": owner, "ready": false})
 }
+
+func pullInstance(result workloadObject, owner, project string) string {
+	if result["tenantRef"] != owner {
+		return ""
+	}
+	list, _ := result["instances"].([]any)
+	found := ""
+	for _, raw := range list {
+		item, _ := raw.(workloadObject)
+		spec, _ := item["spec"].(workloadObject)
+		params, _ := spec["parameters"].(workloadObject)
+		meta, _ := item["metadata"].(workloadObject)
+		status, _ := item["status"].(workloadObject)
+		access, _ := status["access"].(workloadObject)
+		name, _ := meta["name"].(string)
+		gen, _ := meta["generation"].(float64)
+		if spec["tenantRef"] != owner || spec["serviceClass"] != "registry.harbor.v1" || spec["lifecycle"] != "Requested" || params["project"] != project || access["project"] != project || meta["deletionTimestamp"] != nil || gen <= 0 || status["observedGeneration"] != gen || status["phase"] != "Ready" {
+			continue
+		}
+		if (spec["plan"] == "pull" && access["credentialVerified"] == true) || (spec["plan"] == "build-push" && access["pullCredentialVerified"] == true) {
+			if found != "" || !workloadNS.MatchString(name) {
+				return ""
+			}
+			found = name
+		}
+	}
+	return found
+}
+
+func (s *Server) bindPull(r *http.Request, owner, ns, name, image string) *apiError {
+	result, e := s.tenantTool(r, owner, "service_instance_list", workloadObject{})
+	if e != nil {
+		return e
+	}
+	project, _, _ := strings.Cut(strings.TrimPrefix(image, "registry.re8ch.com/"), "/")
+	instance := pullInstance(result, owner, project)
+	if instance == "" {
+		return fail(409, "expected one verified pull robot for image project")
+	}
+	ref := "service://" + owner + "/" + instance
+	secret := name + "-pull"
+	const kind = "kubernetes:image-pull-secret"
+	out, e := s.tenantTool(r, owner, "service_binding_create", workloadObject{"resource_ref": ref, "binding_type": kind, "parameters": workloadObject{"namespace": ns, "secretName": secret}})
+	if e != nil {
+		return e
+	}
+	if out["resourceRef"] != ref || out["bindingType"] != kind || out["state"] != "Ready" || out["namespace"] != ns || out["secretName"] != secret || out["credentialMaterialReturned"] != false {
+		return fail(502, "pull binding not confirmed")
+	}
+	return nil
+}
