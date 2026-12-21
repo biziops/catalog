@@ -20,6 +20,7 @@
     rpc('用量与配额', 'catalog_usage', '当前组织逐项用量与 Credits 扣款', '', '只读', '当前组织成员', '#usage', '用量'),
     rpc('用量与配额', 'bifurcate_resource_usage', '一段时间内已确认的资源用量', 'p_start, p_end', '只读', '', '#usage', '用量'),
     rpc('用量与配额', 'bifurcate_resource_quotas', '资源配额观测（平台采样，不扣款）', '', '只读', '', '#usage', '用量'),
+    rpc('用量与配额', 'book_quotas', '列出范围内全部配额（消费方 / 提供方），可按状态筛选', 'p_scope, p_filter, p_cursor, p_limit', '只读', '', '#usage/quotas', '配额', null),
     rpc('用量与配额', 'bifurcate_quota_read', '读取一个计量配额：容量、已用、预算、托管余额', 'p_quota', '只读', '', '#usage/quotas', '配额'),
     rpc('用量与配额', 'bifurcate_quota_reconcile', '核对配额托管余额与计量记录是否一致', 'p_quota', '只读', '', '#usage/quotas', '配额 › 对账'),
     rpc('用量与配额', 'bifurcate_quota_close', '关闭配额，把未用预算释放回钱包', 'p_quota', '释放 Credits', 'owner / admin / billing', '#usage/quotas', '配额 › 关闭'),
@@ -65,7 +66,7 @@
   let usage = null, usageWindow = 24, resources = null, usageError = '';
   const usagePage = {
     sections: (r) => [['#usage', '用量', ''], ['#usage/quotas', '配额', 'quotas'], ['#usage/models', '计量模型', 'models']]
-      .map(([href, label, sec]) => ({ href, label, on: (r.section || '') === sec, count: sec === 'quotas' ? known().length : null })),
+      .map(([href, label, sec]) => ({ href, label, on: (r.section || '') === sec, count: sec === 'quotas' ? (directory ? directory.count ?? directory.items.length : directory === false ? known().length : null) : null })),
     render(r) {
       if (r.section === 'quotas') { renderQuotas(); if (r.id) openQuota(r.id); else if (K().sheet.open) K().sheet.close(); return; }
       if (K().sheet.open) K().sheet.close();
@@ -125,8 +126,43 @@
   // Quotas: there is no "list my quotas" interface yet, so this browser remembers the quotas it
   // created or looked up, and any quota can be opened by its ID.
   const quotaCache = new Map();
+  // book_quotas (identity-gitops#514) lists every quota of the active organization. Until its
+  // migration is applied it answers 404, and the page falls back to the quotas this browser knows.
+  let directory = undefined, directoryState = 'active', directoryOrg = '';
+  async function loadDirectory() {
+    directory = null; directoryOrg = K().book()?.context?.activeTenantRef || '';
+    try {
+      const d = await ledgerRpc('book_quotas', { p_scope: 'organization', p_filter: directoryState === 'all' ? {} : { state: directoryState }, p_cursor: null, p_limit: 200 });
+      directory = Array.isArray(d?.items) ? d : false;
+    } catch (error) { directory = false; }
+    if (location.hash === '#usage/quotas') renderQuotas();
+  }
+  function renderDirectory() {
+    const { node, put, atoms, when } = K();
+    const sides = { consumer: '我方消费', provider: '我方提供', distributor: '平台' };
+    const statePick = node('select', { 'aria-label': '配额状态', on: { change: (e) => { directoryState = e.target.value; directory = undefined; renderQuotas(); } } },
+      [['active', '生效中'], ['expired', '已到期未关闭'], ['closed', '已关闭'], ['all', '全部']].map(([v, t]) => { const o = node('option', { value: v, text: t }); o.selected = v === directoryState; return o; }));
+    const rows = directory.items.map((q) => {
+      const open = () => { location.hash = 'usage/quotas/' + q.id; };
+      return node('tr', { tabindex: '0', on: { click: open, keydown: (e) => { if (e.key === 'Enter') open(); } } },
+        td('配额', node('b', { text: q.model?.name ? `${q.model.name} ${q.model.revision || ''}` : q.resourceRef }), node('code', { text: q.id })),
+        td('方向', sides[q.side] || q.side),
+        td('状态', node('span', { class: 'pill ' + ((q.state || q.status) === 'active' ? 'ok' : 'muted'), text: { active: '生效中', expired: '已到期', closed: '已关闭' }[q.state || q.status] || q.state || q.status })),
+        td('已用 / 容量', `${q.consumed} / ${q.capacity}`, node('small', { text: q.model?.measurementUnit || '' })),
+        td('预算 / 已结算', `${atoms(q.budget, q.scale ?? 0)} / ${atoms(q.settled, q.scale ?? 0)}`, node('small', { text: q.unit })),
+        td('到期', when(q.endsAt)));
+    });
+    put(node('div', { class: 'toolbar' }, node('span', { class: 'muted', text: `当前组织可见的配额，共 ${directory.count ?? directory.items.length} 个` }), node('span', { class: 'grow' }), statePick,
+        node('button', { type: 'button', on: { click: () => { directory = undefined; renderQuotas(); } } }, '↻ 刷新')),
+      rows.length ? table(['配额', '方向', '状态', '已用 / 容量', '预算 / 已结算', '到期'], rows) : node('div', { class: 'card empty', text: '没有符合条件的配额。' }),
+      directory.next ? node('p', { class: 'note', text: '只显示最新的 200 个。' }) : null,
+      node('p', { class: 'note', text: '「我方消费」是本组织钱包出预算的配额，「我方提供」是别的组织用本组织计量模型建立的配额。点一行查看详情、对账或关闭。' }));
+  }
   async function readQuota(id) { const q = await ledgerRpc('bifurcate_quota_read', { p_quota: id }); quotaCache.set(id, q); return q; }
   function renderQuotas() {
+    if (directory && directoryOrg !== (K().book()?.context?.activeTenantRef || '')) directory = undefined;
+    if (directory === undefined) { K().put(loadingCard('正在读取配额…')); return loadDirectory(); }
+    if (directory) return renderDirectory();
     const { node, put, atoms, when } = K();
     const list = known();
     const input = node('input', { type: 'text', placeholder: '配额 ID（UUID）', 'aria-label': '配额 ID', pattern: '[0-9a-fA-F-]{36}', required: true });
@@ -144,7 +180,7 @@
     });
     put(lookup,
       list.length ? table(['配额', '状态', '已用 / 容量', '预算', '到期'], rows) : node('div', { class: 'card empty', text: '这个浏览器还没有记住任何配额。在计量模型的配置链接建立配额后会出现在这里，也可以在上面输入配额 ID 打开。' }),
-      node('p', { class: 'note', text: '配额是组织为某个公开计量模型预留的 Credits 预算与用量上限。目前没有「列出全部配额」的接口，这里列出本浏览器建立或打开过的配额。' }));
+      node('p', { class: 'note', text: '配额是组织为某个公开计量模型预留的 Credits 预算与用量上限。列出全部配额的接口（book_quotas）还没上线，这里先列出本浏览器建立或打开过的配额。' }));
     for (const k of list) if (!quotaCache.has(k.id)) readQuota(k.id).then(() => { if (location.hash === '#usage/quotas') renderQuotas(); }, () => {});
   }
   async function openQuota(id) {
@@ -450,5 +486,5 @@
   }
 
   window.catalogPages = { usage: usagePage, publish: publishPage };
-  window.addEventListener('catalog-session-change', () => { usage = null; quotaCache.clear(); });
+  window.addEventListener('catalog-session-change', () => { usage = null; directory = undefined; quotaCache.clear(); });
 })();
