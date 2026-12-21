@@ -190,7 +190,7 @@ func (s *Server) services(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerService(w http.ResponseWriter, r *http.Request) {
-	ctx, ok := s.authorize(w, r, "admin", "operator")
+	ctx, ok := s.authorize(w, r)
 	if !ok {
 		return
 	}
@@ -204,8 +204,27 @@ func (s *Server) registerService(w http.ResponseWriter, r *http.Request) {
 	description, _, e3 := o.str("description", false, true, length(0, 2000))
 	endpoint, _, e4 := o.str("endpointRef", true, false, length(1, 500))
 	mode, _, e5 := o.str("pricingMode", true, false, checkPricingMode)
-	if e := first(e1, e2, e3, e4, e5, o.done()); e != nil {
+	owner, explicit, e6 := o.str("ownerTenantRef", false, false, length(1, 128))
+	if e := first(e1, e2, e3, e4, e5, e6, o.done()); e != nil {
 		reply(w, e)
+		return
+	}
+	if explicit {
+		// Select only within this request. Never write the account-wide active organization.
+		matches := 0
+		for _, membership := range ctx.Memberships {
+			if membership.TenantRef == owner {
+				matches++
+			}
+		}
+		if matches != 1 || !strings.HasPrefix(ref, owner+"/") {
+			reply(w, fail(403, "service owner does not match a verified membership"))
+			return
+		}
+		ctx.ActiveTenantRef = owner
+	}
+	if !roles(ctx, "admin", "operator") {
+		reply(w, fail(403, "organization role does not permit registration"))
 		return
 	}
 	if !roles(ctx, "admin") {
