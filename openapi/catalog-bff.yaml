@@ -31,6 +31,26 @@ tags:
 - name: reports
 - name: operations
 paths:
+  /catalog/v1/runtime/registry:
+    post:
+      operationId: prepareBuildRegistry
+      tags: [publishing]
+      summary: Reuse a verified build registry or request 1 GiB and a seven-day robot lease
+      x-frontend: {called: false, reason: Native client preparation.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef]
+              properties:
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+      responses:
+        '200': {description: Ready}
+        '202': {description: Requested. Repeat this operation to check readiness.}
+        default: {description: Invalid request or authorization missing}
   /catalog/v1/runtime:
     get:
       operationId: getServiceRuntime

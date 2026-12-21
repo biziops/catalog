@@ -22,6 +22,7 @@ type route struct {
 
 func (s *Server) routes() []route {
 	routes := []route{
+		{"POST", "/catalog/v1/runtime/registry", "prepareBuildRegistry", s.prepareRegistry},
 		{"GET", "/catalog/v1/runtime", "getServiceRuntime", s.runtimeInfo},
 		{"POST", "/catalog/v1/runtime", "prepareServiceRuntime", s.runtimeInfo},
 		{"GET", "/healthz", "getHealth", func(w http.ResponseWriter, _ *http.Request) { write(w, 200, map[string]any{"ok": true}) }},
