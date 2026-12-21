@@ -105,3 +105,20 @@ The default route `/#services` is the service directory: every service `catalog_
 ## Distribution
 
 This checkout serves the existing customer website. Catalog tables and pricing definitions are part of [Billing SQL](https://github.com/biziops/identity-gitops/tree/main/postgres). Never distribute customer state. While clients depend on the existing Go BFF, maintainers can manually run the [signed BFF workflow](.github/workflows/release.yml) on main. It publishes a digest for separate delivery review. SQL distribution and website delivery remain independent.
+
+## Deployment usage preview
+
+Run `python3 scripts/usage_preview.py deployment.json < usage.json` locally.
+Use the active organization's `listUsage` items and a trusted deployment export
+from the same organization. The export must supply `serviceRef`, the actual
+`clusterServiceRef`, an explicit list of attributed `eventIds`, and
+`dependencies` mapping each service reference to its `putServiceDependency`
+edges (including empty lists for leaves). Shared infrastructure requires
+upstream per-deployment attribution. Never assign tenant-wide usage to one app.
+
+The preview groups rated credit amounts by layer, service, meter and status.
+A shared dependency reached by several paths contributes each event once.
+Recommendations are excluded. Bundle consumption is informational and must
+not be added to a bundle sale price. Custom pricing remains with
+`publishServicePrice` and the rating service. The preview never creates usage,
+publishes prices, issues invoices or settles transfers.
