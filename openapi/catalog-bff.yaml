@@ -83,8 +83,8 @@ paths:
     post:
       operationId: registerService
       tags: [publishing]
-      summary: Register a draft (paused) service owned by the active organization
-      description: Active organization admins can register drafts. Operators require an explicit UserHub project operator grant with scopeRef catalog/TENANT/PROJECT for TENANT/PROJECT/SERVICE drafts. This grants no lifecycle or price authority.
+      summary: Register a draft (paused) service in a verified organization
+      description: Defaults to the active organization. Admins of the selected organization can register drafts. Operators require an explicit UserHub project operator grant with scopeRef catalog/TENANT/PROJECT for TENANT/PROJECT/SERVICE drafts. This grants no lifecycle or price authority.
       x-upstream: billing_catalog_service_register
       x-frontend: {called: true}
       requestBody:
@@ -96,6 +96,11 @@ paths:
               additionalProperties: false
               required: [serviceRef, name, endpointRef, pricingMode]
               properties:
+                ownerTenantRef:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+                  description: Verified membership for this request only. The serviceRef must begin with this tenant followed by a slash. Does not change the active organization.
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
                 name: {$ref: '#/components/schemas/ServiceName'}
                 description: {$ref: '#/components/schemas/ServiceDescription'}
