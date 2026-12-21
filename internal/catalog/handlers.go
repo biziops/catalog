@@ -2,14 +2,14 @@ package catalog
 
 import (
 	"bytes"
-	"fmt"
-	"math/big"
-	"regexp"
 	"crypto/hmac"
 	"encoding/json"
+	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
