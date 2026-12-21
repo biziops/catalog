@@ -6,8 +6,13 @@ const KEY = 're8ch.catalog.access-token', PKCE_KEY = 're8ch.catalog.pkce';
 const $ = s => document.querySelector(s), token = () => sessionStorage.getItem(KEY) || '';
 const esc = v => { const d = document.createElement('div'); d.textContent = String(v ?? ''); return d.innerHTML; };
 
+// Every request the pages send goes through ledgerRpc, catalogApi or an annotated fetch below.
+// CI (internal/contract) reads these files and checks each call against its contract:
+// ledgerRpc names against identity-gitops api/contracts.json, catalogApi operation IDs against
+// openapi/catalog-bff.yaml. Name operations with string literals so the check can read them.
 async function ledgerRpc(name, body = {}) {
   if (!token()) throw Error('AUTH_REQUIRED');
+  // contract: wrapper ledgerRpc
   const response = await fetch('https://db-rw.re8ch.com/identity/rest/v1/rpc/' + name, {
     method: 'POST', cache: 'no-store', redirect: 'error',
     headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json' },
@@ -20,25 +25,34 @@ async function ledgerRpc(name, body = {}) {
   }
   return response.json();
 }
-async function request(path, options = {}) {
-  if (path === '/context') return (await ledgerRpc('billing_wallets')).context;
-  if (['/services', '/subscriptions', '/usage', '/earnings', '/orders'].includes(path)
-      && (options.method || 'GET') === 'GET') return ledgerRpc('catalog_' + path.slice(1));
-  if (options.method === 'POST') {
-    if (path === '/quotes') {
-      const {accountId, serviceRef, scopeHash, expiresAt, idempotencyKey} = options.body;
-      return ledgerRpc('catalog_reserve', {p_account: accountId, p_service_ref: serviceRef,
-        p_scope_hash: scopeHash, p_expires: expiresAt, p_idempotency_key: idempotencyKey});
-    }
-    const confirm = path.match(/^\/quotes\/([^/]+)\/confirm$/);
-    if (confirm) return ledgerRpc('catalog_confirm', {p_quote: decodeURIComponent(confirm[1])});
-  }
-  if (path === '/credits') return ledgerRpc('billing_wallets');
+
+// The Catalog BFF operations the pages call, by operationId in openapi/catalog-bff.yaml
+// (paths relative to /catalog/v1). TestFrontendOperationTable keeps this table equal to the contract.
+const CATALOG_API = {
+  getContext: ['GET', '/context'],
+  registerService: ['POST', '/services'],
+  updateService: ['PATCH', '/services/{serviceRef}'],
+  publishServicePrice: ['POST', '/services/{serviceRef}/prices'],
+  putServiceDependency: ['POST', '/services/{serviceRef}/dependencies'],
+  setServiceInterfaces: ['PUT', '/services/{serviceRef}/interfaces'],
+  publishService: ['POST', '/services/{serviceRef}/publish'],
+  listResources: ['GET', '/resources'],
+  createResource: ['POST', '/resources'],
+};
+async function catalogApi(operationId, { params = {}, body } = {}) {
   if (!token()) throw Error('AUTH_REQUIRED');
-  const method = options.method || 'GET', headers = { Authorization: `Bearer ${token()}` };
-  if (options.body) headers['Content-Type'] = 'application/json';
-  const base = method === 'GET' || method === 'HEAD' ? DATA_RO : DATA_RW;
-  const r = await fetch(base + path, { method, headers, body: options.body ? JSON.stringify(options.body) : undefined, cache: 'no-store' }), d = await r.json().catch(() => ({}));
+  const [method, template] = CATALOG_API[operationId] || [];
+  if (!method) throw Error('Unknown Catalog operation ' + operationId);
+  const path = template.replace(/\{(\w+)\}/g, (_, name) => {
+    if (params[name] == null) throw Error('Missing ' + name);
+    return encodeURIComponent(params[name]);
+  });
+  const headers = { Authorization: `Bearer ${token()}` };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const base = method === 'GET' ? DATA_RO : DATA_RW;
+  // contract: wrapper catalogApi
+  const r = await fetch(base + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error' });
+  const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const error = Error(d.error || `Catalog API ${r.status}`);
     error.status = r.status;
@@ -70,6 +84,7 @@ async function finishLogin() {
   url.searchParams.delete('code'); url.searchParams.delete('state');
   history.replaceState(null, '', url.pathname + url.search + url.hash);
   if (!pending?.verifier || !pending?.state || pending.state !== returnedState) throw Error('登录状态校验失败，请重新登录。');
+  // contract: user-hub-auth POST /oauth/token
   const response = await fetch(AUTH + '/oauth/token?grant_type=authorization_code', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', code_verifier: pending.verifier }),

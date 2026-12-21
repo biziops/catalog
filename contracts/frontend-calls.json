@@ -1,0 +1,91 @@
+{
+  "surfaces": {
+    "identity-rpc": {
+      "base": "https://db-rw.re8ch.com/identity/rest/v1/rpc",
+      "contract": "identity-gitops",
+      "description": "Identity PostgREST RPCs, called through ledgerRpc with the User Hub session"
+    },
+    "catalog-bff": {
+      "base": "https://db-ro.re8ch.com/catalog/v1 (GET), https://db-rw.re8ch.com/catalog/v1 (other methods)",
+      "contract": "catalog-bff",
+      "description": "This repository's BFF, called through catalogApi by operationId"
+    },
+    "user-hub-auth": {
+      "base": "https://auth.re8ch.com/auth/v1",
+      "contract": "identity-gitops",
+      "description": "User Hub (GoTrue) OAuth endpoints used for the PKCE sign-in"
+    },
+    "strata-storage": {
+      "base": "https://re8ch-strata-storage.apps.re8ch.com",
+      "contract": "identity-gitops",
+      "description": "Harbor registry inspection used by the #bifurcate image panel"
+    }
+  },
+  "wrappers": [
+    {
+      "function": "ledgerRpc",
+      "surface": "identity-rpc"
+    },
+    {
+      "function": "catalogApi",
+      "surface": "catalog-bff"
+    },
+    {
+      "function": "call",
+      "surface": "identity-rpc",
+      "files": [
+        "static/ledger.js"
+      ]
+    }
+  ],
+  "owns": [
+    {
+      "contract": "native-catalog"
+    },
+    {
+      "contract": "native-ledger"
+    }
+  ],
+  "notCalled": {
+    "native-ledger": {
+      "my_wallets": "页面从 billing_wallets 读钱包和余额（同一数据加上下文和按服务结算）。",
+      "credit_wallet_read": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "credit_reconcile": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "funds_pool_create": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "funds_pool_read": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "funds_pool_deposit": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "funds_pool_withdraw": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "credit_exchange_quote": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "credit_exchange_execute": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "bifurcate_measurement_record": "由计量网关用服务身份调用，不由页面调用。",
+      "bifurcate_measurement_settle": "由计量网关用服务身份调用，不由页面调用。",
+      "bifurcate_measurement_refund": "提供方退款页面尚未做（console.js 操作登记表标注「待提供方页面」）。"
+    }
+  },
+  "pending": [
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "harbor_membership",
+      "issue": "biziops/identity-gitops#520"
+    },
+    {
+      "surface": "user-hub-auth",
+      "method": "POST",
+      "operation": "/oauth/token",
+      "issue": "biziops/identity-gitops#520"
+    },
+    {
+      "surface": "strata-storage",
+      "method": "GET",
+      "operation": "/v1/artifact/inspect",
+      "issue": "biziops/identity-gitops#520"
+    },
+    {
+      "surface": "strata-storage",
+      "method": "GET",
+      "operation": "/v1/registry/summary",
+      "issue": "biziops/identity-gitops#520"
+    }
+  ]
+}

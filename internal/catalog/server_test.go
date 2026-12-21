@@ -133,13 +133,34 @@ func TestBifurcateFailsClosedWithoutTenantSecret(t *testing.T) {
 }
 
 func TestMutationRequiresJSON(t *testing.T) {
-	s := New(Config{}, http.NotFoundHandler())
-	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/services", strings.NewReader("x"))
-	w := httptest.NewRecorder()
-	s.Handler().ServeHTTP(w, r)
-	if w.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("got %d", w.Code)
+	backend := identityBackend(t, "admin")
+	defer backend.Close()
+	s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL}, http.NotFoundHandler())
+	for _, contentType := range []string{"", "text/plain", "application/jsonx"} {
+		r := httptest.NewRequest(http.MethodPost, "/catalog/v1/services", strings.NewReader(`{}`))
+		r.Header.Set("Authorization", "Bearer user")
+		if contentType != "" {
+			r.Header.Set("Content-Type", contentType)
+		}
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusUnsupportedMediaType {
+			t.Fatalf("%q: got %d", contentType, w.Code)
+		}
 	}
+}
+
+// identityBackend answers the two Identity calls the BFF makes for every session.
+func identityBackend(t *testing.T, role string) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/user", func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"id":"00000000-0000-4000-8000-000000000001"}`)
+	})
+	mux.HandleFunc("/rpc/my_tenant_runtime_contexts", func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `[{"tenant_ref":"current","tenant_role":%q,"is_active":true}]`, role)
+	})
+	return httptest.NewServer(mux)
 }
 
 func TestCORSAllowsCatalogAndUserHubOnly(t *testing.T) {
@@ -195,14 +216,14 @@ func TestFinishQuoteForwardsExplicitOutcome(t *testing.T) {
 			t.Fatalf("unexpected billing path: %s", r.URL.Path)
 		}
 		body, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(body), `"p_quote":"quote-1"`) || !strings.Contains(string(body), `"p_success":false`) {
+		if !strings.Contains(string(body), `"p_quote":"00000000-0000-4000-8000-0000000000a1"`) || !strings.Contains(string(body), `"p_success":false`) {
 			t.Fatalf("unexpected billing payload: %s", body)
 		}
 		io.WriteString(w, `{"status":"released"}`)
 	}))
 	defer billing.Close()
 	s := New(Config{IdentityUserURL: user.URL, IdentityRestURL: organizations.URL, BillingRWURL: billing.URL, BillingRWToken: "billing"}, http.NotFoundHandler())
-	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/quote-1/finish", strings.NewReader(`{"success":false,"jobRef":"job-1"}`))
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/00000000-0000-4000-8000-0000000000a1/finish", strings.NewReader(`{"success":false,"jobRef":"job-1"}`))
 	r.Header.Set("Authorization", "Bearer user")
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -218,14 +239,14 @@ func TestFinishQuoteAcceptsRestrictedInternalToken(t *testing.T) {
 			t.Fatalf("unexpected billing path: %s", r.URL.Path)
 		}
 		body, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(body), `"p_quote":"quote-1"`) || !strings.Contains(string(body), `"p_success":true`) {
+		if !strings.Contains(string(body), `"p_quote":"00000000-0000-4000-8000-0000000000a1"`) || !strings.Contains(string(body), `"p_success":true`) {
 			t.Fatalf("unexpected billing payload: %s", body)
 		}
 		io.WriteString(w, `{"status":"settled"}`)
 	}))
 	defer billing.Close()
 	s := New(Config{BillingRWURL: billing.URL, BillingRWToken: "billing", QuoteFinishToken: "usage-token"}, http.NotFoundHandler())
-	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/quote-1/finish", strings.NewReader(`{"success":true,"jobRef":"job-1","resultHash":"sha256:abc"}`))
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/00000000-0000-4000-8000-0000000000a1/finish", strings.NewReader(`{"success":true,"jobRef":"job-1","resultHash":"sha256:abc"}`))
 	r.Header.Set("Authorization", "Bearer usage-token")
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -236,13 +257,23 @@ func TestFinishQuoteAcceptsRestrictedInternalToken(t *testing.T) {
 }
 
 func TestFinishQuoteRequiresBooleanOutcome(t *testing.T) {
-	s := New(Config{}, http.NotFoundHandler())
-	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/quote-1/finish", strings.NewReader(`{"success":"false","jobRef":"job-1"}`))
+	s := New(Config{QuoteFinishToken: "usage-token"}, http.NotFoundHandler())
+	for _, body := range []string{`{"success":"false","jobRef":"job-1"}`, `{"success":true,"jobRef":"job-1"}`, `{"success":false}`} {
+		r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/00000000-0000-4000-8000-0000000000a1/finish", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer usage-token")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: got %d", body, w.Code)
+		}
+	}
+	r := httptest.NewRequest(http.MethodPost, "/catalog/v1/quotes/00000000-0000-4000-8000-0000000000a1/finish", strings.NewReader(`{"success":false,"jobRef":"job-1"}`))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	s.Handler().ServeHTTP(w, r)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("got %d", w.Code)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous finish: got %d", w.Code)
 	}
 }
 
@@ -278,7 +309,7 @@ func TestRegisterServiceUsesOnlyActiveAdminOrganization(t *testing.T) {
 			backend := httptest.NewServer(mux)
 			defer backend.Close()
 			s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL, BillingRWURL: backend.URL, BillingRWToken: "test"}, http.NotFoundHandler())
-			body := `{"serviceRef":"demo","name":"Demo","description":"Example","endpointRef":"endpoint","pricingMode":"fixed","p_manage_tenants":["other"],"p_owner_tenant":"other","p_actor":"other"}`
+			body := `{"serviceRef":"demo","name":"Demo","description":"Example","endpointRef":"endpoint","pricingMode":"fixed"}`
 			r := httptest.NewRequest(http.MethodPost, "/catalog/v1/services", strings.NewReader(body))
 			r.Header.Set("Authorization", "Bearer user")
 			r.Header.Set("Content-Type", "application/json")
@@ -325,7 +356,7 @@ func TestPutInterfacesUsesOnlyActiveAdminOrganization(t *testing.T) {
 			backend := httptest.NewServer(mux)
 			defer backend.Close()
 			s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL, BillingRWURL: backend.URL, BillingRWToken: "test"}, http.NotFoundHandler())
-			body := `{"interfaces":[{"method":"GET","path":"/v1/items"}],"source":"https://demo.apps.re8ch.com/openapi.json","p_manage_tenants":["other"]}`
+			body := `{"interfaces":[{"method":"GET","path":"/v1/items"}],"source":"https://demo.apps.re8ch.com/openapi.json"}`
 			r := httptest.NewRequest(http.MethodPut, "/catalog/v1/services/current%2Fdemo/interfaces", strings.NewReader(body))
 			r.Header.Set("Authorization", "Bearer user")
 			r.Header.Set("Content-Type", "application/json")
@@ -347,11 +378,13 @@ func TestCatalogManagementRPCs(t *testing.T) {
 		method, suffix, rpc, key, body string
 		status                         int
 	}{
-		{"PATCH", "", "billing_service_update", "p_manage_tenants", `{"lifecycle":"paused"}`, 200},
-		{"PATCH", "", "", "", "{\"lifecycle\":\"published\"}", 400},
-		{"POST", "/prices", "billing_service_publish_price", "p_manage_tenants", `{"p_pricing_admin":true,"p_manage_tenants":["other"],"fixedAmountMinor":12}`, 200},
-		{"POST", "/dependencies", "billing_service_dependency_put", "p_manage_tenants", `{"dependencyServiceRef":"other/read"}`, 200},
-		{"POST", "/publish", "billing_service_publish", "p_tenants", `{"p_tenants":["other"]}`, 200},
+		{"PATCH", "", "billing_service_update", "p_manage_tenants", `{"name":"Demo","description":"","endpointRef":"https://demo.example","pricingMode":"fixed","lifecycle":"paused"}`, 200},
+		{"PATCH", "", "", "", `{"name":"Demo","endpointRef":"https://demo.example","pricingMode":"fixed","lifecycle":"published"}`, 400},
+		{"POST", "/prices", "billing_service_publish_price", "p_manage_tenants", `{"fixedAmountMinor":12,"sourceRef":"catalog/demo"}`, 200},
+		{"POST", "/prices", "", "", `{"p_pricing_admin":true,"p_manage_tenants":["other"],"fixedAmountMinor":12,"sourceRef":"catalog/demo"}`, 400},
+		{"POST", "/dependencies", "billing_service_dependency_put", "p_manage_tenants", `{"dependencyServiceRef":"other/read","relationship":"requires"}`, 200},
+		{"POST", "/publish", "billing_service_publish", "p_tenants", `{}`, 200},
+		{"POST", "/publish", "", "", `{"p_tenants":["other"]}`, 400},
 		{"POST", "/prices", "", "", "{", 400},
 		{"POST", "/dependencies", "", "", "null", 400},
 	} {

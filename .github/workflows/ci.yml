@@ -1,5 +1,9 @@
 name: ci
-on: [pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions: {contents: read}
 jobs:
   test:
@@ -8,5 +12,44 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: {go-version-file: go.mod}
+      # Includes the closure check: internal/contract compares every request in static/*.js with
+      # openapi/catalog-bff.yaml and the pinned identity-gitops inventory, in both directions,
+      # and internal/catalog compares the BFF route table with openapi/catalog-bff.yaml.
       - run: go test ./...
       - run: go vet ./...
+
+  # The pinned identity-gitops inventory must equal upstream api/contracts.json at its commit.
+  # When upstream main has moved, the job leaves a notice to re-pin (python3 scripts/identity_contracts.py pin).
+  upstream-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/identity_contracts.py check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  # Schemathesis against the real BFF handler with disposable upstreams (internal/catalog/schemathesis_test.go).
+  schemathesis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install 'schemathesis==4.29.1' 'openapi-spec-validator==0.7.2'
+      - name: Validate the BFF contract
+        run: python -c "from openapi_spec_validator import validate; from openapi_spec_validator.readers import read_from_filename as r; validate(r('openapi/catalog-bff.yaml')[0])"
+      - name: Examples, coverage and fuzzing against the BFF
+        run: |
+          mkdir -p "$RUNNER_TEMP/schemathesis"
+          SCHEMATHESIS_BIN="$(command -v schemathesis)" SCHEMATHESIS_REPORT_DIR="$RUNNER_TEMP/schemathesis" \
+            SCHEMATHESIS_MAX_EXAMPLES=150 go test -tags schemathesis -run TestSchemathesis -count=1 -v ./internal/catalog
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: schemathesis-report
+          path: ${{ runner.temp }}/schemathesis
+          if-no-files-found: ignore

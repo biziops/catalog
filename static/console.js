@@ -1,7 +1,7 @@
 // Usage and quotas (#usage) and publishing (#publish), rendered inside the Catalog shell by
 // catalog.js, plus the operation registry that generates the call reference (#api).
 // Only existing interfaces are used: Identity PostgREST RPCs through ledgerRpc and the Catalog BFF
-// (db-ro/db-rw.re8ch.com/catalog/v1) through request. Authority is always checked server-side;
+// (db-ro/db-rw.re8ch.com/catalog/v1) through catalogApi. Authority is always checked server-side;
 // the role checks here only decide what to offer.
 (() => {
   if (!document.body.classList.contains('books')) return;
@@ -248,10 +248,8 @@
     if (ctxBff !== undefined || ctxLoading) return;
     ctxLoading = true;
     try {
-      // request('/context') answers from billing_wallets; the BFF's own context carries the Catalog role it enforces.
-      const r = await fetch(DATA_RO + '/context', { headers: { Authorization: 'Bearer ' + token() }, cache: 'no-store' });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw Object.assign(Error(d.error || 'Catalog API ' + r.status), { status: r.status, detail: d.error || '' });
+      // The BFF's own context carries the Catalog role it enforces (billing_wallets' context does not).
+      const d = await catalogApi('getContext');
       ctxBff = d; ctxError = '';
     }
     catch (error) { ctxBff = null; ctxError = K().explain(error); }
@@ -340,7 +338,7 @@
         ['endpointRef', '交付端点', { required: true, placeholder: 'https://… 或 finops:…', wide: true }],
         ['pricingMode', '计价模式', { options: mode, value: 'fixed' }],
       ], '登记为草稿', async (v) => {
-        await request('/services', { method: 'POST', body: v });
+        await catalogApi('registerService', { body: v });
         await reload();
         setTimeout(() => { location.hash = 'publish/service/' + encodeURIComponent(v.serviceRef); }, 600);
         return '已登记。接下来发布价格版本。';
@@ -358,7 +356,7 @@
       if (!sheet.open) sheet.showModal(); return;
     }
     const after = async (text) => { await reload(); delete sheet.dataset.ref; if (location.hash === '#publish/service/' + encodeURIComponent(ref)) openEditor(ref); return text; };
-    const path = '/services/' + encodeURIComponent(ref);
+    const params = { serviceRef: ref };
     const [tone, label] = status(s), admin = isAdmin();
     const deny = () => node('p', { class: 'muted', text: '只有签发组织的 admin 能修改。' });
 
@@ -399,7 +397,7 @@
         ['endpointRef', '交付端点', { wide: true, value: s.endpoint_ref || '' }],
         ['pricingMode', '计价模式', { options: mode, value: s.pricing_mode }],
         ['lifecycle', '保存后状态', { options: [['paused', '已暂停'], ['retired', '已下架']], value: s.lifecycle === 'retired' ? 'retired' : 'paused', hint: '修改信息会让服务先暂停（或下架）；改完后在第 5 步重新发布。' }],
-      ], '保存', async (v) => { await request(path, { method: 'PATCH', body: v }); return after('已保存，服务处于' + (lifecycles[v.lifecycle] || v.lifecycle) + '状态。'); }) : deny(),
+      ], '保存', async (v) => { await catalogApi('updateService', { params, body: v }); return after('已保存，服务处于' + (lifecycles[v.lifecycle] || v.lifecycle) + '状态。'); }) : deny(),
 
       node('h3', { id: 'edit-1', text: '2. 价格版本' }),
       s.price ? node('p', { class: 'note', text: `当前 v${s.price.version} · ${when(s.price.effective_at)} 生效` + (s.price.fixed_amount_minor != null ? ` · 固定价 ${yuan(s.price.fixed_amount_minor)}` : '') + ((s.price.components || []).length ? ` · ${(s.price.components || []).length} 个计量项` : '') }) : null,
@@ -408,9 +406,9 @@
         ['sourceRef', '价格来源', { value: `catalog/${ref}/${today}`, wide: true, hint: '说明这版价格的依据，例如定价文档或审批编号。' }],
       ], '发布新价格版本', async (v) => {
         const components = [...compRows.children].map((tr) => Object.fromEntries([...tr.querySelectorAll('input')].map((i) => [i.name, i.value.trim()]))).filter((c) => c.meter_code || c.amount)
-          .map((c) => { if (!/^[a-z0-9_.:-]{1,64}$/i.test(c.meter_code) || !c.display_unit || !(Number(c.bundle_quantity) > 0)) throw local('每个计量项都要填计量接口、显示单位和正数的每包数量。'); return { meter_code: c.meter_code, display_unit: c.display_unit, bundle_quantity: Number(c.bundle_quantity), amount_minor: toMinor(c.amount) }; });
+          .map((c) => { if (!/^[a-z][a-z0-9_]{1,63}$/.test(c.meter_code) || !c.display_unit || !(Number(c.bundle_quantity) > 0)) throw local('每个计量项都要填计量接口（小写字母开头，只含小写字母、数字和下划线）、显示单位和正数的每包数量。'); return { meter_code: c.meter_code, display_unit: c.display_unit, bundle_quantity: Number(c.bundle_quantity), amount_minor: toMinor(c.amount) }; });
         const body = { sourceRef: v.sourceRef, components, fixedAmountMinor: v.fixed ? toMinor(v.fixed) : null };
-        await request(path + '/prices', { method: 'POST', body });
+        await catalogApi('publishServicePrice', { params, body });
         return after('新价格版本已发布，只对之后的订单生效。');
       }, [compTable]) : deny(),
 
@@ -418,21 +416,21 @@
       admin ? form([
         ['dependencyServiceRef', '依赖的服务', { options: others.map((x) => [x.service_ref, `${x.name || x.service_ref}（${x.service_ref}）`]) }],
         ['relationship', '关系', { options: [['requires', 'requires · 必需，计入报价'], ['bundles', 'bundles · 捆绑，计入报价'], ['recommends', 'recommends · 推荐，不计入']] }],
-      ], '声明依赖', async (v) => { await request(path + '/dependencies', { method: 'POST', body: v }); return after('依赖已声明。开通时 requires / bundles 的服务一起冻结价格。'); }) : deny(),
+      ], '声明依赖', async (v) => { await catalogApi('putServiceDependency', { params, body: v }); return after('依赖已声明。开通时 requires / bundles 的服务一起冻结价格。'); }) : deny(),
 
       node('h3', { id: 'edit-3', text: '4. 接口操作' }),
       admin ? form([['source', '完整契约地址（可选）', { wide: true, placeholder: 'https://…/openapi.yaml', value: s.interface_source || '' }]], '保存接口操作', async (v) => {
         const interfaces = [...opRows.children].map((tr) => ({ method: tr.querySelector('select').value, path: tr.querySelector('[name=path]').value.trim(), summary: tr.querySelector('[name=summary]').value.trim() }))
           .filter((o) => o.path).map((o) => { if (!/^\/[A-Za-z0-9._~{}:/-]{0,255}$/.test(o.path)) throw local(`路径 ${o.path} 不合格：须以 / 开头，只含字母、数字和 . _ ~ { } : / -。`); return o.summary ? o : { method: o.method, path: o.path }; });
         if (v.source && !/^https:\/\/\S+$/.test(v.source)) throw local('契约地址须以 https:// 开头。');
-        await request(path + '/interfaces', { method: 'PUT', body: { interfaces, source: v.source } });
+        await catalogApi('setServiceInterfaces', { params, body: { interfaces, source: v.source } });
         return after(`已保存 ${interfaces.length} 个接口操作。`);
       }, [node('div', { class: 'card table-card' }, node('table', { class: 'edit-table' }, node('thead', {}, node('tr', {}, ['方法', '路径', '说明', ''].map((h) => node('th', { text: h })))), opRows)),
         node('button', { type: 'button', class: 'sm', on: { click: () => addOp() } }, '＋ 接口操作')]) : deny(),
 
       node('h3', { id: 'edit-4', text: '5. 发布' }),
       node('p', { class: 'note', text: '发布时服务端核对价格与计价模式一致，并检查交付端点健康；通过后服务出现在其他组织的目录里，可以开通。' }),
-      admin ? form([], s.lifecycle === 'published' ? '重新发布' : '健康校验并发布', async () => { await request(path + '/publish', { method: 'POST', body: {} }); return after('已发布。'); }) : deny());
+      admin ? form([], s.lifecycle === 'published' ? '重新发布' : '健康校验并发布', async () => { await catalogApi('publishService', { params, body: {} }); return after('已发布。'); }) : deny());
     if (!sheet.open) { sheet.showModal(); sheet.scrollTop = 0; }
   }
 
@@ -461,7 +459,7 @@
     const { node, put, gate } = K();
     if (extRes == null && !extError) {
       put(loadingCard('正在读取外援资源…'));
-      try { extRes = await request('/resources'); extError = ''; } catch (error) { extError = K().explain(error); }
+      try { extRes = await catalogApi('listResources'); extError = ''; } catch (error) { extError = K().explain(error); }
       if (location.hash === '#publish/resources') renderResources();
       return;
     }
@@ -478,7 +476,7 @@
         ['spec', '资源规格（JSON）', { area: true, wide: true, rows: 6, placeholder: '{"name":"worker","kind":"compute"}', hint: '按提供方的规格填写；凭据保留在提供方，Catalog 不保存。' }],
       ], '登记', async (v) => {
         let spec; try { spec = JSON.parse(v.spec || '{}'); } catch { throw local('资源规格不是合法 JSON。'); }
-        await request('/resources', { method: 'POST', body: { providerKind: v.providerKind, spec } });
+        await catalogApi('createResource', { body: { providerKind: v.providerKind, spec } });
         extRes = null; setTimeout(renderResources, 800);
         return '已登记。';
       }) : node('p', { class: 'muted', text: '需要当前组织的 admin 或 operator 角色。' }),
