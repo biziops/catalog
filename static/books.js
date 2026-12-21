@@ -133,13 +133,14 @@
       status.textContent = '正在核对组织身份和镜像权限…';
       try {
         const auth = token();
-        const current = await request('/context');
+        const current = (await ledgerRpc('billing_wallets')).context;
         if (!auth || auth !== token() || !panel.isConnected || current.userId !== user?.userId ||
             current.activeTenantRef !== 're8ch' || !current.memberships.some(m=>m.tenantRef==='re8ch' && m.status==='active')) {
           status.textContent = '请先选择 Re8ch 为当前组织。';
           return;
         }
         const path = one ? '/v1/artifact/inspect' : '/v1/registry/summary';
+        // contract: strata-storage GET /v1/artifact/inspect; strata-storage GET /v1/registry/summary
         const response = await fetch(origin + path + '?' + params, {
           headers:{Authorization:'Bearer ' + auth}, credentials:'omit', redirect:'error',
           cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(45000)

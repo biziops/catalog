@@ -1,0 +1,173 @@
+{
+  "surfaces": {
+    "identity-rpc": {
+      "base": "https://db-rw.re8ch.com/identity/rest/v1/rpc",
+      "contract": "identity-gitops",
+      "description": "Identity PostgREST RPCs, called through ledgerRpc with the User Hub session"
+    },
+    "catalog-bff": {
+      "base": "https://db-ro.re8ch.com/catalog/v1 (GET), https://db-rw.re8ch.com/catalog/v1 (other methods)",
+      "contract": "catalog-bff",
+      "description": "This repository's BFF, called through catalogApi by operationId"
+    },
+    "user-hub-auth": {
+      "base": "https://auth.re8ch.com/auth/v1",
+      "contract": "identity-gitops",
+      "description": "User Hub (GoTrue) OAuth endpoints used for the PKCE sign-in"
+    },
+    "strata-storage": {
+      "base": "https://re8ch-strata-storage.apps.re8ch.com",
+      "contract": "identity-gitops",
+      "description": "Harbor registry inspection used by the #bifurcate image panel"
+    }
+  },
+  "wrappers": [
+    {
+      "function": "ledgerRpc",
+      "surface": "identity-rpc"
+    },
+    {
+      "function": "catalogApi",
+      "surface": "catalog-bff"
+    },
+    {
+      "function": "call",
+      "surface": "identity-rpc",
+      "files": [
+        "static/ledger.js"
+      ]
+    }
+  ],
+  "owns": [
+    {
+      "contract": "native-catalog"
+    },
+    {
+      "contract": "native-ledger",
+      "issue": "biziops/identity-gitops#517"
+    }
+  ],
+  "notCalled": {},
+  "pending": [
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "bifurcate_model_read",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "bifurcate_model_register",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "bifurcate_quota_close",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "bifurcate_quota_create",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "bifurcate_quota_read",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "bifurcate_quota_reconcile",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "bifurcate_resource_quotas",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "bifurcate_resource_usage",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "billing_wallets",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "book_accounts",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "book_quotas",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "book_register",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "book_report",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "book_transaction",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "credit_wallet_ensure",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "my_journal",
+      "issue": "biziops/identity-gitops#517"
+    },
+    {
+      "surface": "identity-rpc",
+      "method": "POST",
+      "operation": "harbor_membership",
+      "issue": "biziops/identity-gitops#520"
+    },
+    {
+      "surface": "user-hub-auth",
+      "method": "POST",
+      "operation": "/oauth/token",
+      "issue": "biziops/identity-gitops#520"
+    },
+    {
+      "surface": "strata-storage",
+      "method": "GET",
+      "operation": "/v1/artifact/inspect",
+      "issue": "biziops/identity-gitops#520"
+    },
+    {
+      "surface": "strata-storage",
+      "method": "GET",
+      "operation": "/v1/registry/summary",
+      "issue": "biziops/identity-gitops#520"
+    }
+  ]
+}

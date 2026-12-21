@@ -120,6 +120,7 @@
   async function call(name, body) {
     if (missing.has(name)) throw Object.assign(Error('contract'), { contract: true });
     const key = name + JSON.stringify(body);
+    // contract: pass-through call
     if (!cache.has(key)) cache.set(key, ledgerRpc(name, body).catch((e) => {
       cache.delete(key);
       if (e.status === 404) { missing.add(name); throw Object.assign(Error('contract'), { contract: true }); }

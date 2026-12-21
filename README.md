@@ -1,7 +1,8 @@
 # RE8CH Catalog
 
 Organization product, pricing, external-resource and consumption workspace for `catalog.re8ch.com`.
-The browser is static and calls only the Catalog BFF. User Hub's GoTrue session and
+The browser is static. It calls the Catalog BFF and Identity PostgREST RPCs with the User Hub
+session; every request it can send is listed in `contracts/frontend-inventory.md`. User Hub's GoTrue session and
 `my_tenant_runtime_contexts` RPC are authoritative for the signed-in user, memberships and the
 single active organization. Billing Supabase remains authoritative for products, prices and Credits.
 
@@ -10,6 +11,25 @@ External provider credentials remain with Bifurcate, ConnecTool or AmongClusters
 For Bifurcate, the BFF signs the verified active organization with
 `BIFURCATE_TENANT_CONTEXT_SECRET`; browser tenant headers are ignored. Mutations additionally use
 the server-only `BIFURCATE_WRITE_TOKEN`.
+
+## API contracts (closed and complete)
+
+- `openapi/catalog-bff.yaml` is the BFF contract. The route table in `internal/catalog/handlers.go`
+  must match it operation for operation (`TestRoutesMatchContract`); the BFF refuses any request body
+  the schemas do not accept before calling an upstream, and answers only with the declared statuses.
+  Each operation's `x-frontend` says whether the page calls it, and if not, why.
+- `internal/contract` parses `static/*.js` and finds every request: `ledgerRpc('name')` (Identity RPC),
+  `catalogApi('operationId')` (BFF) and `fetch` calls carrying a `// contract:` note. Operation names
+  must be string literals; any other network call fails the test.
+- Each call must be declared by `openapi/catalog-bff.yaml` or by the identity-gitops inventory pinned in
+  `contracts/upstream/identity-gitops.json`. Calls still without a contract are listed under `pending` in
+  `contracts/frontend-calls.json`, each with the issue that owns the gap; the test fails as soon as one is
+  declared upstream, so the list only shrinks. In the other direction, every operation of a contract
+  Catalog owns (`owns`) needs a caller or a `notCalled` reason.
+- CI also runs Schemathesis 4.29.1 (examples, coverage, fuzzing, all checks) against the BFF with disposable
+  upstreams: `SCHEMATHESIS_BIN=$(command -v schemathesis) go test -tags schemathesis -run TestSchemathesis ./internal/catalog`.
+- After identity-gitops changes `api/contracts.json`: `python3 scripts/identity_contracts.py pin`, then
+  `go run ./cmd/contract-inventory > contracts/frontend-inventory.md` and `go test ./...`.
 
 ## Database HTTP boundaries
 

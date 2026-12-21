@@ -1,0 +1,685 @@
+{
+  "repository": "biziops/identity-gitops",
+  "commit": "5e0b1534788b2c5b07ec4766910036562fca065e",
+  "inventory": "api/contracts.json",
+  "contracts": [
+    {
+      "id": "identity-users",
+      "source": "openapi/identity-users.yaml",
+      "sha256": "66818267f0f93f1afca9a3549f6b2462b9d09ffd71de21539e94a08fa83dc1f4",
+      "server": "https://api.re8ch.com/auth",
+      "operations": [
+        {
+          "method": "GET",
+          "path": "/v2/users",
+          "operationId": "listUsers"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/users",
+          "operationId": "createUser"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/users/{userId}",
+          "operationId": "getUser"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v2/users/{userId}",
+          "operationId": "updateUser"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v2/users/{userId}",
+          "operationId": "deleteUser"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/users/{userId}/confirm-email",
+          "operationId": "confirmUserEmail"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/users/{userId}/bind-managed-email",
+          "operationId": "bindManagedUserEmail"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/users/{userId}/set-password",
+          "operationId": "setUserPassword"
+        }
+      ]
+    },
+    {
+      "id": "identity-organizations-rpc",
+      "source": "openapi/identity-organization.yaml",
+      "sha256": "25b7287a8620bca06f89c7d1e52da161a5735c885cc5cd71289290c460b556d8",
+      "server": "https://db-rw.re8ch.com/identity/rest/v1",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/rpc/my_profile",
+          "operationId": "myProfile"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/update_my_profile",
+          "operationId": "updateMyProfile"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/set_my_avatar_source",
+          "operationId": "setMyAvatarSource"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/my_unverified_email",
+          "operationId": "myUnverifiedEmail"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/set_my_unverified_email",
+          "operationId": "setMyUnverifiedEmail"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/begin_contact_verification",
+          "operationId": "beginContactVerification"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/register_current_device",
+          "operationId": "registerCurrentDevice"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/my_device_sessions",
+          "operationId": "myDeviceSessions"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/identity_center",
+          "operationId": "identityCenter"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/organization_directory",
+          "operationId": "organizationDirectory"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/search_identity_users",
+          "operationId": "searchIdentityUsers"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/create_organization",
+          "operationId": "createOrganization"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/create_child_organization",
+          "operationId": "createChildOrganization"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/rename_organization",
+          "operationId": "renameOrganization"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/move_organization",
+          "operationId": "moveOrganization"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/set_organization_member",
+          "operationId": "setOrganizationMember"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/remove_organization_member",
+          "operationId": "removeOrganizationMember"
+        },
+        {
+          "method": "POST",
+          "path": "/rpc/archive_organization",
+          "operationId": "archiveOrganization"
+        }
+      ]
+    },
+    {
+      "id": "identity-privacy",
+      "source": "openapi/identity-privacy.yaml",
+      "sha256": "5fadfe867d399b415274d4ec4f80021512ad98c0302513e9ee40743cc9540d1b",
+      "server": "https://api.re8ch.com/auth",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/v2/privacy/request_account_action",
+          "operationId": "request_account_action"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/privacy/my_account_requests",
+          "operationId": "my_account_requests"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/privacy/cancel_account_request",
+          "operationId": "cancel_account_request"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/privacy/admin_account_requests",
+          "operationId": "admin_account_requests"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/privacy/admin_update_account_request",
+          "operationId": "admin_update_account_request"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/privacy/my_identity_export",
+          "operationId": "my_identity_export"
+        }
+      ]
+    },
+    {
+      "id": "identity-administration",
+      "source": "functions/re8ch-auth-gateway/openapi.yaml",
+      "sha256": "1b56678cc792a5df52cab791bca88670b1fb5b9e13ea2bd4fbfc866680982878",
+      "server": "https://api.re8ch.com/auth",
+      "operations": [
+        {
+          "method": "GET",
+          "path": "/v2/users",
+          "operationId": "listUsers"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/users",
+          "operationId": "createUser"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/users/{userId}",
+          "operationId": "getUser"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v2/users/{userId}",
+          "operationId": "updateUser"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v2/users/{userId}",
+          "operationId": "deleteUser"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/users/{userId}/confirm-email",
+          "operationId": "confirmUserEmail"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/users/{userId}/set-password",
+          "operationId": "setUserPassword"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/organizations",
+          "operationId": "listOrganizations"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/organizations",
+          "operationId": "createOrganization"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/organizations/{tenantRef}",
+          "operationId": "getOrganization"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v2/organizations/{tenantRef}",
+          "operationId": "renameOrganization"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v2/organizations/{tenantRef}",
+          "operationId": "archiveOrganization"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/organizations/{tenantRef}/members",
+          "operationId": "listOrganizationMembers"
+        },
+        {
+          "method": "POST",
+          "path": "/v2/organizations/{tenantRef}/members",
+          "operationId": "addOrganizationMember"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v2/organizations/{tenantRef}/members/{userId}",
+          "operationId": "updateOrganizationMember"
+        },
+        {
+          "method": "DELETE",
+          "path": "/v2/organizations/{tenantRef}/members/{userId}",
+          "operationId": "removeOrganizationMember"
+        }
+      ]
+    },
+    {
+      "id": "identity-session",
+      "source": "openapi/identity-session.json",
+      "sha256": "604a67f0066859e83fb7ce9be691030e5aa226568a1df48ea8dfa146199a2ce5",
+      "server": "https://db-rw.re8ch.com/auth/v1",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/token",
+          "operationId": "nativeSessionToken"
+        },
+        {
+          "method": "GET",
+          "path": "/user",
+          "operationId": "nativeSessionUser"
+        },
+        {
+          "method": "POST",
+          "path": "/logout",
+          "operationId": "nativeSessionLogout"
+        },
+        {
+          "method": "GET",
+          "path": "/v2/me",
+          "operationId": "nativeIdentityContext"
+        }
+      ]
+    },
+    {
+      "id": "payment-credits",
+      "source": "functions/payment-registry-api/openapi.yaml",
+      "sha256": "b06ac016f577b11100fa835f804a9295e07e4e0512e7432a04149574ac372471",
+      "server": "https://api.re8ch.com/payment",
+      "operations": [
+        {
+          "method": "GET",
+          "path": "/v1/healthz",
+          "operationId": "paymentHealth"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/readyz",
+          "operationId": "paymentReady"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/webhooks/stripe",
+          "operationId": "receiveStripeWebhook"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/webhooks/paypal",
+          "operationId": "receivePayPalWebhook"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/payments",
+          "operationId": "listPayments"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/payments",
+          "operationId": "createPayment"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/paypal/config",
+          "operationId": "getPayPalCheckoutConfig"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/payments/{paymentId}",
+          "operationId": "getPayment"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/credits/services",
+          "operationId": "listCreditServices"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credits/services",
+          "operationId": "registerCreditService"
+        },
+        {
+          "method": "PATCH",
+          "path": "/v1/credits/services",
+          "operationId": "updateCreditService"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credits/service-prices",
+          "operationId": "publishCreditServicePrice"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credits/service-health",
+          "operationId": "reportCreditServiceHealth"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/credits/wallets",
+          "operationId": "getCreditWallet"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credits/wallets",
+          "operationId": "createCreditWallet"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credits/service-quotes",
+          "operationId": "createCreditServiceQuote"
+        }
+      ]
+    },
+    {
+      "id": "commerce",
+      "source": "functions/commerce-api/openapi.yaml",
+      "sha256": "a0c87fe5840a4eb04573e113028607ff6e4375f211a769153cd49803aa92c4b5",
+      "server": "https://api.re8ch.com/commerce",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/v1/catalog/tools",
+          "operationId": "bifurcate_catalog_action"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/catalog/mcp",
+          "operationId": "bifurcate_catalog_mcp"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/healthz",
+          "operationId": "commerceHealth"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/readyz",
+          "operationId": "commerceReady"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/catalog",
+          "operationId": "listCommerceCatalog"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/services",
+          "operationId": "listPurchasableServices"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/service-orders",
+          "operationId": "createServiceOrder"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/wallet",
+          "operationId": "getCommerceWallet"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/admin/channels",
+          "operationId": "listPaymentChannels"
+        },
+        {
+          "method": "PUT",
+          "path": "/v1/admin/channels/{channel}",
+          "operationId": "updatePaymentChannel"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/orders",
+          "operationId": "listCommerceOrders"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/orders",
+          "operationId": "createCommerceOrder"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/orders/{orderId}",
+          "operationId": "getCommerceOrder"
+        }
+      ]
+    },
+    {
+      "id": "tenant-native",
+      "source": "openapi/tenant-native.json",
+      "sha256": "4b9c88c9d4be780f5ad42d470aca055fef9b0c82f9fc868b0e69e999edaf6b99",
+      "server": "https://tools.service.re8ch.com/tenant-native",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/mcp",
+          "operationId": "nativeTenantRpc"
+        }
+      ]
+    },
+    {
+      "id": "billing-metering",
+      "source": "openapi/billing-metering.json",
+      "sha256": "4112f3eda38816c712a6a99aa21d3b21ae1d7fde720bcd432dd5c7f1c0e72e58",
+      "server": "https://api.re8ch.com/payment",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/v1/internal/credits/usage-events",
+          "operationId": "recordUsageEvent"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/internal/credits/usage-settle",
+          "operationId": "settleUsageHour"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/internal/credits/service-quotes/{quoteId}/settle",
+          "operationId": "settleServiceQuote"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/internal/credits/service-quotes/{quoteId}/release",
+          "operationId": "releaseServiceQuote"
+        }
+      ]
+    },
+    {
+      "id": "bifurcate-credit-ledger",
+      "source": "openapi/bifurcate-credit-ledger.json",
+      "sha256": "7770be501c8ac1f9935a143c21b02e1007598ee1e7bdd75c8d3069c851debd53",
+      "server": "https://api.re8ch.com/payment",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/v1/credit-ledger/wallets",
+          "operationId": "creditWalletEnsure"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/credit-ledger/wallets/{id}",
+          "operationId": "creditWalletRead"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/credit-ledger/wallets/{id}/reconciliation",
+          "operationId": "creditWalletReconcile"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credit-ledger/funds-pools",
+          "operationId": "fundsPoolCreate"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credit-ledger/funds-pools/{id}/deposits",
+          "operationId": "fundsPoolDeposit"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credit-ledger/exchange-quotes",
+          "operationId": "creditExchangeQuote"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credit-ledger/exchanges",
+          "operationId": "creditExchangeExecute"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/bifurcate/models",
+          "operationId": "bifurcateModelRegister"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/bifurcate/models/{id}",
+          "operationId": "bifurcateModelRead"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/bifurcate/quotas",
+          "operationId": "bifurcateQuotaCreate"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/bifurcate/quotas/{id}",
+          "operationId": "bifurcateQuotaRead"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/bifurcate/quotas/{id}/close",
+          "operationId": "bifurcateQuotaClose"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/bifurcate/quotas/{id}/reconciliation",
+          "operationId": "bifurcateQuotaReconcile"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/bifurcate/measurements",
+          "operationId": "bifurcateMeasurementRecord"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/bifurcate/measurements/{id}/settle",
+          "operationId": "bifurcateMeasurementSettle"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/bifurcate/measurements/{id}/refunds",
+          "operationId": "bifurcateMeasurementRefund"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/bifurcate/resource-quotas",
+          "operationId": "bifurcateResourceQuotas"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/internal/bifurcate/resource-observations",
+          "operationId": "bifurcateResourceObserve"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/credit-ledger/funds-pools/{id}",
+          "operationId": "fundsPoolRead"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/credit-ledger/funds-pools/{id}/reconciliation",
+          "operationId": "fundsPoolReconcile"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credit-ledger/funds-pools/{id}/withdrawals",
+          "operationId": "fundsPoolWithdraw"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/credits/topups",
+          "operationId": "retiredDirectCashTopup"
+        },
+        {
+          "method": "POST",
+          "path": "/v1/internal/bifurcate/occupancy-observations",
+          "operationId": "bifurcateOccupancyObserve"
+        },
+        {
+          "method": "GET",
+          "path": "/v1/credit-ledger/wallets/{id}/journal/{section}/{before}",
+          "operationId": "personalJournalPage"
+        }
+      ]
+    },
+    {
+      "id": "native-catalog",
+      "source": "openapi/native-catalog.yaml",
+      "sha256": "89548d35911041238f6998c14c4871db91dcf84098c7da0784f41271f95e6b48",
+      "server": "https://db-rw.re8ch.com/identity/rest/v1/rpc",
+      "operations": [
+        {
+          "method": "POST",
+          "path": "/catalog_services",
+          "operationId": "catalog_services"
+        },
+        {
+          "method": "POST",
+          "path": "/catalog_subscriptions",
+          "operationId": "catalog_subscriptions"
+        },
+        {
+          "method": "POST",
+          "path": "/catalog_usage",
+          "operationId": "catalog_usage"
+        },
+        {
+          "method": "POST",
+          "path": "/catalog_earnings",
+          "operationId": "catalog_earnings"
+        },
+        {
+          "method": "POST",
+          "path": "/catalog_orders",
+          "operationId": "catalog_orders"
+        },
+        {
+          "method": "POST",
+          "path": "/catalog_order",
+          "operationId": "catalog_order"
+        },
+        {
+          "method": "POST",
+          "path": "/catalog_reserve",
+          "operationId": "catalog_reserve"
+        },
+        {
+          "method": "POST",
+          "path": "/catalog_confirm",
+          "operationId": "catalog_confirm"
+        }
+      ]
+    }
+  ]
+}

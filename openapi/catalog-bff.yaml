@@ -1,0 +1,568 @@
+openapi: 3.0.3
+info:
+  title: Catalog BFF
+  version: 1.0.0
+  description: |
+    The Catalog backend for frontend (internal/catalog). It resolves the caller from their
+    User Hub session and the Identity organization authority, then calls billing RPCs or
+    resource providers on behalf of the active organization only.
+
+    This document is closed: the route table in internal/catalog/handlers.go must match it
+    operation by operation (TestRoutesMatchContract), the BFF rejects request bodies the
+    schemas below do not accept, and responses are limited to the statuses declared here.
+    `x-frontend` on each operation says whether catalog.re8ch.com calls it; the closure
+    check (contracts/frontend-calls.json) compares that with the calls found in static/*.js.
+
+    Billing answers are relayed as returned by the billing RPC named in `x-upstream`.
+    Their fields are owned by identity-gitops (sql/, payment_api schema); this contract
+    pins only that a success is a JSON object.
+servers:
+- url: https://db-rw.re8ch.com
+  description: Writes (the page uses db-rw for every method other than GET)
+- url: https://db-ro.re8ch.com
+  description: Reads
+security:
+- session: []
+tags:
+- name: session
+- name: publishing
+- name: resources
+- name: orders
+- name: reports
+- name: operations
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      tags: [operations]
+      summary: Liveness probe
+      security: []
+      x-frontend: {called: false, reason: Kubernetes liveness and readiness probes call it; the page does not.}
+      responses:
+        '200':
+          description: The process is serving.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ok]
+                properties:
+                  ok: {type: boolean, enum: [true]}
+  /catalog/v1/context:
+    get:
+      operationId: getContext
+      tags: [session]
+      summary: Current user, active organization and the Catalog roles the BFF enforces
+      x-frontend: {called: true}
+      responses:
+        '200':
+          description: The caller's identity context.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Context'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/services:
+    get:
+      operationId: listServices
+      tags: [publishing]
+      summary: Services visible to the caller's organizations
+      x-upstream: billing_services_list
+      x-frontend: {called: false, reason: The page reads the directory from the Identity RPC catalog_services (native-catalog contract), which carries the same rows.}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: registerService
+      tags: [publishing]
+      summary: Register a draft (paused) service owned by the active organization
+      description: Requires the admin role in the active organization, which becomes the owner.
+      x-upstream: billing_catalog_service_register
+      x-frontend: {called: true}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, name, endpointRef, pricingMode]
+              properties:
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                name: {$ref: '#/components/schemas/ServiceName'}
+                description: {$ref: '#/components/schemas/ServiceDescription'}
+                endpointRef: {$ref: '#/components/schemas/EndpointRef'}
+                pricingMode: {$ref: '#/components/schemas/PricingMode'}
+            example: {serviceRef: acme/search.v1, name: Search, description: Full-text search, endpointRef: 'https://search.acme.example', pricingMode: fixed}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/services/{serviceRef}:
+    parameters:
+    - $ref: '#/components/parameters/ServiceRef'
+    patch:
+      operationId: updateService
+      tags: [publishing]
+      summary: Change a service's details; the service is paused or retired until published again
+      x-upstream: billing_service_update
+      x-frontend: {called: true}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, endpointRef, pricingMode, lifecycle]
+              properties:
+                name: {$ref: '#/components/schemas/ServiceName'}
+                description: {$ref: '#/components/schemas/ServiceDescription'}
+                endpointRef: {$ref: '#/components/schemas/EndpointRef'}
+                pricingMode: {$ref: '#/components/schemas/PricingMode'}
+                lifecycle: {type: string, enum: [paused, retired]}
+            example: {name: Search, description: '', endpointRef: 'https://search.acme.example', pricingMode: fixed, lifecycle: paused}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/services/{serviceRef}/prices:
+    parameters:
+    - $ref: '#/components/parameters/ServiceRef'
+    post:
+      operationId: publishServicePrice
+      tags: [publishing]
+      summary: Publish an immutable price version (fixed amount and/or metered components)
+      description: Billing checks that the version matches the service's pricing mode.
+      x-upstream: billing_service_publish_price
+      x-frontend: {called: true}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [sourceRef]
+              properties:
+                sourceRef: {type: string, minLength: 1, maxLength: 500, pattern: '\S'}
+                fixedAmountMinor: {type: integer, minimum: 1, maximum: 9007199254740992, nullable: true}
+                components:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [meter_code, display_unit, bundle_quantity, amount_minor]
+                    properties:
+                      meter_code: {type: string, pattern: '^[a-z][a-z0-9_]{1,63}$'}
+                      display_unit: {type: string, minLength: 1, maxLength: 80}
+                      bundle_quantity: {type: number, exclusiveMinimum: true, minimum: 0, maximum: 1000000000000000}
+                      amount_minor: {type: integer, minimum: 1, maximum: 9007199254740992}
+            example: {sourceRef: catalog/acme/search.v1/2026-12-21, fixedAmountMinor: 9900, components: []}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/services/{serviceRef}/dependencies:
+    parameters:
+    - $ref: '#/components/parameters/ServiceRef'
+    post:
+      operationId: putServiceDependency
+      tags: [publishing]
+      summary: Declare or change a dependency on another service
+      description: requires and bundles dependencies are priced into a quote; recommends is not. Billing refuses a dependency on the service itself.
+      x-upstream: billing_service_dependency_put
+      x-frontend: {called: true}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [dependencyServiceRef, relationship]
+              properties:
+                dependencyServiceRef: {$ref: '#/components/schemas/ServiceRef'}
+                relationship: {type: string, enum: [requires, bundles, recommends]}
+            example: {dependencyServiceRef: re8ch/storage.v1, relationship: requires}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/services/{serviceRef}/publish:
+    parameters:
+    - $ref: '#/components/parameters/ServiceRef'
+    post:
+      operationId: publishService
+      tags: [publishing]
+      summary: Publish the service after billing checks its price and provider health
+      x-upstream: billing_service_publish
+      x-frontend: {called: true}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Empty'}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/services/{serviceRef}/interfaces:
+    parameters:
+    - $ref: '#/components/parameters/ServiceRef'
+    put:
+      operationId: setServiceInterfaces
+      tags: [publishing]
+      summary: Replace the API operations the service declares
+      x-upstream: billing_service_interfaces_set
+      x-frontend: {called: true}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [interfaces]
+              properties:
+                interfaces:
+                  type: array
+                  maxItems: 100
+                  uniqueItems: true
+                  description: Each method and path pair may appear once (billing refuses repeats with another summary).
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [method, path]
+                    properties:
+                      method: {type: string, enum: [GET, POST, PUT, PATCH, DELETE]}
+                      path: {type: string, pattern: '^/[A-Za-z0-9._~{}:/-]{0,255}$'}
+                      summary: {type: string, maxLength: 200}
+                source:
+                  description: Address of the full contract; empty or null clears it.
+                  type: string
+                  nullable: true
+                  maxLength: 500
+                  pattern: '^(https://\S+)?$'
+            example: {interfaces: [{method: GET, path: '/v1/search', summary: Search documents}], source: 'https://search.acme.example/openapi.json'}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/resources:
+    get:
+      operationId: listResources
+      tags: [resources]
+      summary: External resources the active organization holds at Bifurcate
+      x-frontend: {called: true}
+      responses:
+        '200':
+          description: The organization's resources and the provider kinds it can register with.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [tenantRef, providers, items]
+                properties:
+                  tenantRef: {type: string}
+                  providers:
+                    type: array
+                    items: {$ref: '#/components/schemas/ProviderKind'}
+                  items:
+                    type: array
+                    items: {type: object}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+    post:
+      operationId: createResource
+      tags: [resources]
+      summary: Register an external resource with its provider, for the active organization
+      description: Requires the admin or operator role. The spec is passed to the provider unchanged; credentials stay with the provider.
+      x-frontend: {called: true}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [providerKind, spec]
+              properties:
+                providerKind: {$ref: '#/components/schemas/ProviderKind'}
+                spec: {type: object, description: Provider-defined resource specification}
+            example: {providerKind: bifurcate, spec: {name: worker, kind: compute}}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '201': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/quotes:
+    post:
+      operationId: reserveQuote
+      tags: [orders]
+      summary: Freeze the price and reserve Credits for a service (idempotent)
+      x-upstream: billing_service_quote_reserve_idempotent
+      x-frontend: {called: false, reason: The page reserves through the Identity RPC catalog_reserve (native-catalog contract).}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accountId, serviceRef, scopeHash, expiresAt, idempotencyKey]
+              properties:
+                accountId: {type: string, format: uuid, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'}
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                scopeHash: {type: string, minLength: 1, maxLength: 200}
+                expiresAt: {type: string, format: date-time}
+                idempotencyKey: {type: string, minLength: 8, maxLength: 100, pattern: '^[!-~]{8,100}$'}
+            example: {accountId: 00000000-0000-4000-8000-0000000000b1, serviceRef: re8ch/storage.v1, scopeHash: 'sha256:0f', expiresAt: '2026-12-31T00:00:00Z', idempotencyKey: order-2026-12-21-1}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/quotes/{quoteId}/confirm:
+    parameters:
+    - $ref: '#/components/parameters/QuoteId'
+    post:
+      operationId: confirmQuote
+      tags: [orders]
+      summary: Confirm a quote, settle it and issue the organization's entitlement
+      x-upstream: billing_service_quote_finish
+      x-frontend: {called: false, reason: The page confirms through the Identity RPC catalog_confirm (native-catalog contract).}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Empty'}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/quotes/{quoteId}/finish:
+    parameters:
+    - $ref: '#/components/parameters/QuoteId'
+    post:
+      operationId: finishQuote
+      tags: [orders]
+      summary: Report a delivery outcome; a failure releases the reservation
+      description: The delivering service calls it with its usage token; a member's session is also accepted.
+      security:
+      - usageService: []
+      - session: []
+      x-upstream: billing_service_quote_finish_internal (usage token) or billing_service_quote_finish (session)
+      x-frontend: {called: false, reason: Called by the delivering service with BILLING_USAGE_TOKEN after a job ends.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [success, jobRef]
+              description: resultHash is required when success is true.
+              properties:
+                success: {type: boolean}
+                jobRef: {type: string, minLength: 1, maxLength: 200, pattern: '\S'}
+                resultHash: {type: string, minLength: 1, maxLength: 200, pattern: '\S'}
+              oneOf:
+              - properties: {success: {enum: [true]}}
+                required: [resultHash]
+              - properties: {success: {enum: [false]}}
+            example: {success: false, jobRef: job-1}
+      responses:
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '413': {$ref: '#/components/responses/TooLarge'}
+        '415': {$ref: '#/components/responses/UnsupportedMediaType'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/subscriptions:
+    get:
+      operationId: listSubscriptions
+      tags: [reports]
+      summary: The active organization's subscriptions and entitlements
+      x-upstream: billing_catalog_subscriptions
+      x-frontend: {called: false, reason: The page reads the Identity RPC catalog_subscriptions (native-catalog contract).}
+      responses: &view
+        '200': {$ref: '#/components/responses/Relayed'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '502': {$ref: '#/components/responses/BadGateway'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /catalog/v1/usage:
+    get:
+      operationId: listUsage
+      tags: [reports]
+      summary: The active organization's usage and Credit charges
+      x-upstream: billing_catalog_usage
+      x-frontend: {called: false, reason: The page reads the Identity RPC catalog_usage (native-catalog contract).}
+      responses: *view
+  /catalog/v1/earnings:
+    get:
+      operationId: listEarnings
+      tags: [reports]
+      summary: The active organization's earnings as a service owner
+      x-upstream: billing_catalog_earnings
+      x-frontend: {called: false, reason: The page reads the Identity RPC catalog_earnings (native-catalog contract).}
+      responses: *view
+components:
+  securitySchemes:
+    session:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: User Hub (GoTrue) access token. The active organization comes from Identity, never from request headers.
+    usageService:
+      type: http
+      scheme: bearer
+      description: BILLING_USAGE_TOKEN held by the delivering service; accepted only by finishQuote.
+  parameters:
+    ServiceRef:
+      name: serviceRef
+      in: path
+      required: true
+      description: Service reference; a / inside it is sent as %2F.
+      schema: {$ref: '#/components/schemas/ServiceRef'}
+    QuoteId:
+      name: quoteId
+      in: path
+      required: true
+      schema: {type: string, format: uuid, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'}
+  schemas:
+    ServiceRef: {type: string, pattern: '^[a-z0-9][a-z0-9._/-]{2,127}$'}
+    ServiceName: {type: string, minLength: 1, maxLength: 120, pattern: '\S'}
+    ServiceDescription: {type: string, maxLength: 2000, nullable: true}
+    EndpointRef: {type: string, minLength: 1, maxLength: 500}
+    PricingMode: {type: string, enum: [fixed, metered, fixed_and_metered]}
+    ProviderKind: {type: string, enum: [bifurcate, connectool, among_clusters]}
+    Empty: {type: object, additionalProperties: false, maxProperties: 0}
+    Context:
+      type: object
+      additionalProperties: false
+      required: [userId, activeTenantRef, memberships]
+      properties:
+        userId: {type: string}
+        activeTenantRef: {type: string}
+        memberships:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [tenantRef, role, status]
+            properties:
+              tenantRef: {type: string}
+              role: {type: string, enum: [admin, operator, viewer]}
+              status: {type: string, enum: [active]}
+              kind: {type: string}
+              displayName: {type: string}
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: {type: string}
+  responses:
+    Relayed:
+      description: The upstream's JSON object, unchanged.
+      content:
+        application/json:
+          schema: {type: object}
+    BadRequest:
+      description: The request does not match this contract, or billing refused it (its message is kept).
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unauthorized:
+      description: No session, or Identity rejected it.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Forbidden:
+      description: No active organization, or the role there does not permit the operation.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Conflict:
+      description: Billing reported a conflict, such as an existing service reference.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    TooLarge:
+      description: The body is over 1 MiB.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    UnsupportedMediaType:
+      description: A body was sent without Content-Type application/json.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    BadGateway:
+      description: Identity, billing or a provider failed or answered outside its contract.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
+    Unavailable:
+      description: An upstream is not configured or reported itself unavailable.
+      content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}
