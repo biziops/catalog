@@ -190,7 +190,7 @@ func (s *Server) services(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) registerService(w http.ResponseWriter, r *http.Request) {
-	ctx, ok := s.authorize(w, r, "admin")
+	ctx, ok := s.authorize(w, r, "admin", "operator")
 	if !ok {
 		return
 	}
@@ -207,6 +207,12 @@ func (s *Server) registerService(w http.ResponseWriter, r *http.Request) {
 	if e := first(e1, e2, e3, e4, e5, o.done()); e != nil {
 		reply(w, e)
 		return
+	}
+	if !roles(ctx, "admin") {
+		if err := s.projectPublisher(r, ctx.ActiveTenantRef, ref); err != nil {
+			reply(w, err)
+			return
+		}
 	}
 	p := merge(serviceManagement(ctx), map[string]any{
 		"p_owner_tenant": ctx.ActiveTenantRef, "p_service_ref": ref, "p_name": name,
