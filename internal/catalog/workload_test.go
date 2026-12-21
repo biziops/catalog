@@ -63,3 +63,26 @@ func TestWorkloadReadFailsClosed(t *testing.T) {
 		t.Fatal("explicit not found not recognized")
 	}
 }
+
+func TestManagedWorkloadRevision(t *testing.T) {
+	ref, name := "acme/search/api", "catalog-demo"
+	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080}
+	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081}
+	row := managedClaim("acme", ref, name, v2, v1, 600, true)
+	row["metadata"].(workloadObject)["namespace"] = "acme-default"
+	live, rev, e := decodeManaged(row, "acme", ref, name)
+	if e != nil || rev != v2 || live.Spec.TTLSeconds != 600 || !live.Spec.Parameters.Exposure.Enabled {
+		t.Fatal("missing managed revision")
+	}
+	var previous workloadRevision
+	if json.Unmarshal([]byte(live.Spec.Parameters.Env["CATALOG_PREVIOUS"]), &previous) != nil || previous != v1 {
+		t.Fatal("missing previous revision")
+	}
+	if _, _, err := decodeManaged(row, "other", ref, name); err == nil {
+		t.Fatal("cross-tenant access")
+	}
+	row["spec"].(workloadObject)["parameters"].(workloadObject)["imageDigest"] = v1.Image
+	if _, _, err := decodeManaged(row, "acme", ref, name); err == nil {
+		t.Fatal("unexpected image drift accepted")
+	}
+}

@@ -134,7 +134,35 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			return
 		}
 		ref, _, a := obj.str("serviceRef", true, false, checkServiceRef)
-		ns, _, b := obj.str("namespace", true, false, checker(workloadNS, "invalid namespace"))
+		runtime, _, err := obj.str("runtime", false, false, oneOf("native", "managed"))
+		if err != nil {
+			reply(w, err)
+			return
+		}
+		var ns string
+		var ttl int64
+		var public bool
+		if runtime == "managed" {
+			if action == "deploy" {
+				seconds, err := obj.integer("ttlSeconds", false, 300, 2592000)
+				if err != nil || seconds == nil {
+					reply(w, invalid("ttlSeconds required for managed deployment"))
+					return
+				}
+				ttl = *seconds
+				public, _, err = obj.boolean("public", false)
+				if err != nil {
+					reply(w, err)
+					return
+				}
+			}
+		} else {
+			ns, _, err = obj.str("namespace", true, false, checker(workloadNS, "invalid namespace"))
+			if err != nil {
+				reply(w, err)
+				return
+			}
+		}
 		var revision workloadRevision
 		if action == "deploy" || action == "update" {
 			image, _, c := obj.str("image", true, false, length(1, 512))
@@ -158,7 +186,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 				return
 			}
 		}
-		if e := first(a, b, obj.done()); e != nil {
+		if e := first(a, obj.done()); e != nil {
 			reply(w, e)
 			return
 		}
@@ -197,6 +225,10 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			return
 		}
 		name := fmt.Sprintf("catalog-%x", sha256.Sum256([]byte(ref)))[:32]
+		if runtime == "managed" {
+			s.managedWorkload(w, r, action, owner, ref, name, expected, revision, ttl, public)
+			return
+		}
 		dep, e := s.workloadRead(r, owner, ns, ref, name, "deployment")
 		if e != nil {
 			reply(w, e)
@@ -261,4 +293,130 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		response["revision"] = revision
 		write(w, 202, response)
 	}
+}
+
+type managedWorkloadClaim struct {
+	Metadata struct {
+		Name, Namespace string
+		Generation      int64
+	}
+	Spec struct {
+		TenantRef, IdempotencyKey, Capability, DesiredState string
+		TTLSeconds                                          int64
+		Parameters                                          struct {
+			ImageDigest, Kind string
+			Env               map[string]string
+			Exposure          struct{ Enabled bool }
+		}
+	}
+	Status struct {
+		Phase, ExpiresAt   string
+		ObservedGeneration int64
+		Endpoint           struct{ URL string }
+	}
+}
+
+func decodeManaged(row workloadObject, owner, ref, name string) (managedWorkloadClaim, workloadRevision, *apiError) {
+	var c managedWorkloadClaim
+	raw, _ := json.Marshal(row)
+	if json.Unmarshal(raw, &c) != nil || c.Metadata.Name != name || c.Metadata.Namespace == "" || c.Spec.TenantRef != owner || c.Spec.Capability != "compute.workload.v1" || c.Spec.IdempotencyKey != name || c.Spec.Parameters.Kind != "Deployment" || c.Spec.Parameters.Env["CATALOG_SERVICE_REF"] != ref {
+		return c, workloadRevision{}, fail(409, "managed workload identity mismatch")
+	}
+	var revision workloadRevision
+	if json.Unmarshal([]byte(c.Spec.Parameters.Env["CATALOG_REVISION"]), &revision) != nil || !revision.valid(ref) || revision.Image != c.Spec.Parameters.ImageDigest {
+		return c, revision, fail(409, "managed workload revision mismatch")
+	}
+	return c, revision, nil
+}
+
+func managedClaim(owner, ref, name string, rev, prev workloadRevision, ttl int64, public bool) workloadObject {
+	encoded, _ := json.Marshal(rev)
+	previous, _ := json.Marshal(prev)
+	env := workloadObject{"CATALOG_SERVICE_REF": ref, "CATALOG_REVISION": string(encoded), "CATALOG_PREVIOUS": string(previous), "PORT": fmt.Sprint(rev.Port)}
+	exposure := workloadObject{"enabled": public}
+	if public {
+		exposure["port"] = rev.Port
+		exposure["healthPath"] = "/"
+	}
+	params := workloadObject{"kind": "Deployment", "imageDigest": rev.Image, "env": env, "replicas": 1, "resources": workloadObject{"cpu": "250m", "memory": "256Mi", "ephemeralStorage": "128Mi"}, "exposure": exposure}
+	return workloadObject{"apiVersion": "tenancy.re8ch.com/v1alpha1", "kind": "TenantResourceClaim", "metadata": workloadObject{"name": name}, "spec": workloadObject{"tenantRef": owner, "capability": "compute.workload.v1", "idempotencyKey": name, "ttlSeconds": ttl, "parameters": params}}
+}
+
+func (s *Server) managedWorkload(w http.ResponseWriter, r *http.Request, action, owner, ref, name, expected string, rev workloadRevision, ttl int64, public bool) {
+	var current workloadRevision
+	var generation int64
+	resp := workloadObject{"name": name, "serviceRef": ref}
+	if action != "deploy" {
+		raw, e := s.tenantTool(r, owner, "tenant_claim_get", workloadObject{"name": name})
+		if e != nil {
+			reply(w, e)
+			return
+		}
+		live, revision, e := decodeManaged(raw, owner, ref, name)
+		if e != nil {
+			reply(w, e)
+			return
+		}
+		generation = live.Metadata.Generation
+		if action == "status" {
+			resp["revision"] = revision
+			resp["namespace"] = live.Metadata.Namespace
+			resp["phase"] = live.Status.Phase
+			resp["expiresAt"] = live.Status.ExpiresAt
+			resp["ready"] = generation > 0 && live.Status.ObservedGeneration == generation && (live.Status.Phase == "Ready" || live.Status.Phase == "Expiring")
+			if live.Spec.Parameters.Exposure.Enabled {
+				resp["endpoint"] = live.Status.Endpoint.URL
+			}
+			write(w, 200, resp)
+			return
+		}
+		if expected != revision.Image || live.Spec.DesiredState != "Active" {
+			reply(w, fail(409, "managed workload changed or inactive"))
+			return
+		}
+		ttl = live.Spec.TTLSeconds
+		public = live.Spec.Parameters.Exposure.Enabled
+		current = revision
+		if action == "rollback" {
+			if json.Unmarshal([]byte(live.Spec.Parameters.Env["CATALOG_PREVIOUS"]), &rev) != nil || !rev.valid(ref) {
+				reply(w, fail(409, "no previous managed revision"))
+				return
+			}
+		}
+		if rev == current {
+			reply(w, fail(409, "revision already active"))
+			return
+		}
+	}
+	claim := managedClaim(owner, ref, name, rev, current, ttl, public)
+	plan, e := s.tenantTool(r, owner, "tenant_claim_plan", workloadObject{"claim": claim})
+	if e != nil {
+		reply(w, e)
+		return
+	}
+	hash, _ := plan["claimHash"].(string)
+	if hash == "" {
+		reply(w, fail(502, "claim plan did not return a hash"))
+		return
+	}
+	args := workloadObject{"claim": claim, "claim_hash": hash}
+	tool := "tenant_claim_create"
+	if action != "deploy" {
+		tool = "tenant_claim_update"
+		args["name"] = name
+		args["idempotency_key"] = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", name, generation, hash))))
+	}
+	row, e := s.tenantTool(r, owner, tool, args)
+	if e != nil {
+		reply(w, e)
+		return
+	}
+	live, confirmed, e := decodeManaged(row, owner, ref, name)
+	if e != nil || confirmed != rev {
+		reply(w, fail(502, "managed revision not confirmed; check status"))
+		return
+	}
+	resp["namespace"] = live.Metadata.Namespace
+	resp["revision"] = confirmed
+	write(w, 202, resp)
 }
