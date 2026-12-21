@@ -28,6 +28,32 @@
     ['catalog_confirm', '确认报价，结算并签发组织权益', 'p_quote (uuid)', '扣除 Credits'],
   ];
   let services = null, book = null, failure = '', loading = false;
+  // Service icons: a line glyph chosen by the service family in the reference
+  // (platform/<family>.…). The shapes are fixed strings in this file, never from data.
+  const GLYPHS = {
+    ai: '<path d="M12 3l1.8 4.6L18.5 9l-4.7 1.5L12 15l-1.8-4.5L5.5 9l4.7-1.4z"/><path d="M18.5 14.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
+    database: '<ellipse cx="12" cy="5.5" rx="7.5" ry="2.8"/><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13"/><path d="M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8"/>',
+    network: '<circle cx="12" cy="5" r="2.4"/><circle cx="5" cy="19" r="2.4"/><circle cx="19" cy="19" r="2.4"/><path d="M12 7.4v4.1M12 11.5l-5.3 5.7M12 11.5l5.3 5.7"/>',
+    compute: '<rect x="5.5" y="5.5" width="13" height="13" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx=".5"/><path d="M9.5 2.5v3M14.5 2.5v3M9.5 18.5v3M14.5 18.5v3M2.5 9.5h3M2.5 14.5h3M18.5 9.5h3M18.5 14.5h3"/>',
+    storage: '<path d="M3.5 7.5L12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5L12 12l8.5-4.5M12 12v9"/>',
+    ledger: '<path d="M6 3.5h10.5a2 2 0 0 1 2 2v15H7.5a2.5 2.5 0 0 1-2.5-2.5V4.5a1 1 0 0 1 1-1z"/><path d="M5 18a2.5 2.5 0 0 1 2.5-2.5h11M9 8h6M9 11.5h4"/>',
+    service: '<path d="M12 2.8l7.9 4.6v9.2L12 21.2l-7.9-4.6V7.4z"/><path d="M12 8.2l3.3 1.9v3.8L12 15.8l-3.3-1.9v-3.8z"/>',
+  };
+  const family = (ref) => {
+    const f = String(ref || '').split('/').pop().split('.')[0].toLowerCase();
+    if (/^(ai|model|llm)/.test(f)) return 'ai';
+    if (/^(database|db|postgres)/.test(f)) return 'database';
+    if (/^(network|net|edge|dns)/.test(f)) return 'network';
+    if (/^(compute|runtime|workload|gpu)/.test(f)) return 'compute';
+    if (/^(storage|object|bucket|file)/.test(f)) return 'storage';
+    if (/^(application|ledger|billing|book)/.test(f)) return 'ledger';
+    return 'service';
+  };
+  const glyph = (ref) => {
+    const box = node('span', { class: 'svc-icon', 'aria-hidden': 'true' });
+    box.innerHTML = `<svg viewBox="0 0 24 24">${GLYPHS[family(ref)]}</svg>`;
+    return box;
+  };
   let filter = { owner: 'all', kind: 'all', query: '', page: 0 };
 
   const route = () => {
@@ -190,7 +216,7 @@
         const [tone, label] = status(s), comps = s.price?.components || [], kind = endpointKind(s.endpoint_ref);
         const open = () => { location.hash = 'services/' + encodeURIComponent(s.service_ref); };
         return node('tr', { tabindex: '0', on: { click: open, keydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } } },
-          node('td', { 'data-label': '服务' }, node('b', { text: s.name || s.service_ref }), node('code', { text: s.service_ref })),
+          node('td', { 'data-label': '服务' }, node('div', { class: 'svc' }, glyph(s.service_ref), node('div', {}, node('b', { text: s.name || s.service_ref }), node('code', { text: s.service_ref })))),
           node('td', { 'data-label': '签发组织' }, orgName(s.owner_tenant_ref), node('small', { text: kinds[s.service_kind] || s.service_kind })),
           node('td', { 'data-label': '接口' }, node('span', { class: 'chip ' + kind, text: kind === 'https' ? 'HTTPS 端点' : kind === 'finops' ? '平台计量' : '端点' }),
             node('small', { text: [s.interfaces?.length ? s.interfaces.length + ' 个接口操作' : '', comps.length ? comps.length + ' 个计量接口' : '无计量接口'].filter(Boolean).join(' · ') })),
@@ -229,7 +255,7 @@
     const statements = (book?.services || []).filter((x) => x.ref === s.service_ref);
     const call = JSON.stringify({ p_account: '<Credit 账户 ID>', p_service_ref: s.service_ref, p_scope_hash: '<64 位十六进制>', p_expires: '<一小时内的时间>', p_idempotency_key: '<幂等键>' }, null, 2);
     return [
-      node('header', {}, node('div', {}, node('h2', { id: 'sheet-title', text: s.name || s.service_ref }), node('code', { text: s.service_ref })), closeButton()),
+      node('header', {}, node('div', { class: 'svc' }, glyph(s.service_ref), node('div', {}, node('h2', { id: 'sheet-title', text: s.name || s.service_ref }), node('code', { text: s.service_ref }))), closeButton()),
       node('div', { class: 'row' }, node('span', { class: 'pill ' + tone, text: label }), s.can_manage ? node('span', { class: 'pill', text: '你可管理' }) : null, copy),
       node('p', { class: s.description ? '' : 'muted', text: s.description || '签发组织尚未填写说明。' }),
       node('dl', { class: 'facts' }, facts.map(([k, v]) => [node('dt', { text: k }), node('dd', { text: v })])),

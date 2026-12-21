@@ -131,8 +131,7 @@ body.books::before{content:"";position:absolute;inset:0;z-index:-1;pointer-event
 body.books::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--hex-shade);opacity:var(--hex-depth);
   -webkit-mask:var(--hex-faces) 0 0/28px 48.5px repeat;mask:var(--hex-faces) 0 0/28px 48.5px repeat}
 @media print{body.books::before,body.books::after{display:none}}
-.books .glass{border:1px solid var(--glass-edge);border-radius:16px;background:var(--glass);-webkit-backdrop-filter:blur(6px) saturate(1.2);backdrop-filter:blur(6px) saturate(1.2);box-shadow:0 1px 2px rgb(15 23 42/.04),0 8px 24px rgb(15 23 42/.06)}
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.books .glass{background:var(--c-surface)}}
+.books .glass{border:1px solid var(--glass-edge);border-radius:16px;background:var(--glass);box-shadow:0 1px 2px rgb(15 23 42/.04),0 8px 24px rgb(15 23 42/.06)}
 
 /* Hero panel, laid out like User Hub's page heading. */
 .books .hero.glass{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:16px 20px;margin-top:20px;margin-bottom:16px;padding:24px}
@@ -186,3 +185,46 @@ body.books{font:400 var(--fs-body)/1.5 var(--font-sans);-webkit-font-smoothing:a
 table.directory td b{font-weight:600}
 table.directory td code{color:var(--c-muted)}
 .books .pill,.books .chip{font-size:var(--fs-caption);font-weight:500}
+
+/* Glass controls and icons (#72): the same clear glass as User Hub panels and the navigator.
+   Clear glass, never frosted: no backdrop blur anywhere. Controls, tags, the table, the
+   detail sheet and the service icons are see-through fills with a fine edge and an inner highlight; the accent stays solid only on the primary action. */
+:root,:root[data-theme=light]{--glass-fill:rgb(255 255 255/.42);--glass-fill-hover:rgb(255 255 255/.7);--glass-hi:inset 1px 1px 1px rgb(255 255 255/.95),inset -1px -1px 2px rgb(255 255 255/.5);
+  --glass-drop:0 1px 3px rgb(15 23 42/.06);--glass-sheen:linear-gradient(160deg,rgb(255 255 255/.55),rgb(255 255 255/0) 55%,rgb(255 255 255/.25))}
+:root[data-theme=dark]{--glass-fill:rgb(255 255 255/.05);--glass-fill-hover:rgb(255 255 255/.1);--glass-hi:inset 1px 1px 1px rgb(255 255 255/.16),inset -1px -1px 2px rgb(255 255 255/.05);
+  --glass-drop:0 1px 3px rgb(0 0 0/.5);--glass-sheen:linear-gradient(160deg,rgb(255 255 255/.12),rgb(255 255 255/0) 55%,rgb(255 255 255/.05))}
+.books :is(button:not(.primary):not(.text-button):not([role=tab]),select,input:not([type=checkbox]):not([type=radio]),a.ghost,.org-current a),
+.sheet button{background:var(--glass-sheen),var(--glass-fill);border-color:var(--glass-edge);box-shadow:var(--glass-hi),var(--glass-drop);}
+.books :is(button:not(.primary):not(.text-button):not([role=tab]):not(:disabled),a.ghost,.org-current a):hover,.sheet button:hover{background:var(--glass-sheen),var(--glass-fill-hover);border-color:var(--glass-edge)}
+.books button:disabled{opacity:.55;box-shadow:var(--glass-hi)}
+.books .primary{box-shadow:inset 1px 1px 1px rgb(255 255 255/.35),0 1px 3px rgb(10 127 190/.25)}
+.books select{color-scheme:inherit}
+.books main#screen .card{background:var(--glass-sheen),var(--glass-fill);border-color:var(--glass-edge);box-shadow:var(--glass-hi)}
+.books main#screen .card th{background:transparent}
+table.directory tbody tr:hover{background:var(--glass-fill-hover)}
+.chip,.method,.books .pill,.sheet .pill{box-shadow:var(--glass-hi);background:var(--glass-fill)}
+.chip{border-color:var(--glass-edge)}
+.chip.https,.method.get{background:color-mix(in srgb,var(--c-accent) 12%,transparent)}
+.books .pill:not(.warn):not(.muted),.sheet .pill:not(.warn):not(.muted){background:color-mix(in srgb,var(--c-ok) 12%,transparent)}
+.sheet .pill.warn{background:color-mix(in srgb,var(--c-warn) 12%,transparent)}
+.sheet .pill.muted,.books .pill.muted{background:var(--glass-fill)}
+/* The detail sheet is a clear pane over the dimmed page: no blur, a dense enough fill to read. */
+.sheet{background:color-mix(in srgb,var(--c-bg) 90%,transparent);border-left-color:var(--glass-edge);box-shadow:var(--glass-hi),var(--c-shadow)}
+.sheet header{background:color-mix(in srgb,var(--c-bg) 90%,transparent)}
+.sheet .card{background:var(--glass-sheen),var(--glass-fill);border-color:var(--glass-edge);box-shadow:var(--glass-hi)}
+.sheet th{background:var(--glass-fill)}
+.books pre,.sheet pre{background:var(--glass-fill);border-color:var(--glass-edge);box-shadow:var(--glass-hi)}
+/* Service icons: a small glass tile with a line glyph for the kind of service. */
+.svc{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.svc > div{min-width:0}
+.svc-icon{flex:none;display:grid;place-items:center;width:36px;height:36px;border-radius:10px;color:var(--c-accent);
+  border:1px solid var(--glass-edge);background:var(--glass-sheen),color-mix(in srgb,var(--c-accent) 9%,var(--glass-fill));
+  box-shadow:var(--glass-hi),var(--glass-drop)}
+.svc-icon svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.sheet header .svc-icon{width:44px;height:44px;border-radius:12px}
+.sheet header .svc-icon svg{width:22px;height:22px}
+table.directory td .svc b{display:block}
+@media(max-width:640px){table.directory td:first-child .svc{width:100%}}
+@media (prefers-reduced-transparency:reduce),(forced-colors:active){
+  .books :is(button,select,input,a.ghost,.org-current a,.card,.chip,.pill,.svc-icon),.sheet,.sheet :is(button,.card,pre){background:var(--c-surface)}
+}
