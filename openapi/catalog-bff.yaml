@@ -31,6 +31,223 @@ tags:
 - name: reports
 - name: operations
 paths:
+  /catalog/v1/runtime:
+    get:
+      operationId: getServiceRuntime
+      tags: [publishing]
+      summary: Discover active runtime mode, ready namespaces and available operations
+      x-frontend: {called: false, reason: Native client discovery.}
+      responses:
+        '200':
+          description: Verified runtime capabilities
+          content:
+            application/json:
+              schema: {type: object}
+        default: {description: Identity or runtime unavailable}
+    post:
+      operationId: prepareServiceRuntime
+      tags: [publishing]
+      summary: Ensure the default native workspace for a verified publisher
+      x-frontend: {called: false, reason: Native client preparation.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef]
+              properties:
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+      responses:
+        '200': {description: Ready}
+        '202': {description: Requested. Check runtime before deploying.}
+        default: {description: Invalid request or authorization missing}
+  /catalog/v1/workloads/deploy:
+    post:
+      operationId: deployWorkload
+      tags: [publishing]
+      summary: Deploy a registered service workload
+      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, image, port]
+              oneOf:
+                - required: [namespace]
+                  not: {anyOf: [{required: [public]}, {required: [ttlSeconds]}]}
+                  properties:
+                    runtime: {enum: [native]}
+                - required: [runtime, ttlSeconds]
+                  properties:
+                    runtime: {enum: [managed]}
+                  not: {required: [namespace]}
+              properties:
+                runtime: {type: string, enum: [native, managed], default: native}
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                ttlSeconds: {type: integer, minimum: 300, maximum: 2592000}
+                public: {type: boolean, default: false}
+                namespace: {type: string, minLength: 1, maxLength: 63}
+                image: {type: string, maxLength: 512}
+                port: {type: integer, minimum: 1024, maximum: 65535}
+      responses:
+        '202':
+          description: Workload result. Check status for rollout readiness.
+          content:
+            application/json:
+              schema: {type: object}
+        default:
+          description: Invalid request, missing access, revision conflict or runtime unavailable
+  /catalog/v1/workloads/update:
+    post:
+      operationId: updateWorkload
+      tags: [publishing]
+      summary: Update a registered service workload
+      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, image, port, expectedImage]
+              oneOf:
+                - required: [namespace]
+                  properties:
+                    runtime: {enum: [native]}
+                - required: [runtime]
+                  properties:
+                    runtime: {enum: [managed]}
+                  not: {required: [namespace]}
+              properties:
+                runtime: {type: string, enum: [native, managed], default: native}
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                namespace: {type: string, minLength: 1, maxLength: 63}
+                image: {type: string, maxLength: 512}
+                port: {type: integer, minimum: 1024, maximum: 65535}
+                expectedImage: {type: string, maxLength: 512}
+      responses:
+        '202':
+          description: Workload result. Check status for rollout readiness.
+          content:
+            application/json:
+              schema: {type: object}
+        default:
+          description: Invalid request, missing access, revision conflict or runtime unavailable
+  /catalog/v1/workloads/rollback:
+    post:
+      operationId: rollbackWorkload
+      tags: [publishing]
+      summary: Rollback a registered service workload
+      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, expectedImage]
+              oneOf:
+                - required: [namespace]
+                  properties:
+                    runtime: {enum: [native]}
+                - required: [runtime]
+                  properties:
+                    runtime: {enum: [managed]}
+                  not: {required: [namespace]}
+              properties:
+                runtime: {type: string, enum: [native, managed], default: native}
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                namespace: {type: string, minLength: 1, maxLength: 63}
+                expectedImage: {type: string, maxLength: 512}
+      responses:
+        '202':
+          description: Workload result. Check status for rollout readiness.
+          content:
+            application/json:
+              schema: {type: object}
+        default:
+          description: Invalid request, missing access, revision conflict or runtime unavailable
+  /catalog/v1/workloads/status:
+    post:
+      operationId: getWorkloadStatus
+      tags: [publishing]
+      summary: Status a registered service workload
+      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef]
+              oneOf:
+                - required: [namespace]
+                  properties:
+                    runtime: {enum: [native]}
+                - required: [runtime]
+                  properties:
+                    runtime: {enum: [managed]}
+                  not: {required: [namespace]}
+              properties:
+                runtime: {type: string, enum: [native, managed], default: native}
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                namespace: {type: string, minLength: 1, maxLength: 63}
+      responses:
+        '200':
+          description: Workload result. Check status for rollout readiness.
+          content:
+            application/json:
+              schema: {type: object}
+        default:
+          description: Invalid request, missing access, revision conflict or runtime unavailable
+  /catalog/v1/builds:
+    post:
+      operationId: createBuild
+      tags: [publishing]
+      summary: Upload text files and build a signed Harbor image
+      description: Requires source, build and image grants plus a Ready build-push registry. No Git checkout.
+      x-upstream: runtime_image_build
+      x-frontend: {called: false, reason: Native client builds.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, files]
+              properties:
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                credentialRef: {type: string, description: Opaque Harbor credential reference when several registries are available}
+                files:
+                  type: object
+                  description: Relative paths mapped to UTF-8 text. Include Dockerfile. Combined JSON limit 64 KiB.
+                  maxProperties: 128
+                  additionalProperties: {type: string}
+      responses:
+        '200': {description: Build state including operationId and serviceRef. Ready includes immutable imageRef.}
+        default: {description: Validation or tenant operation failed}
+  /catalog/v1/builds/{buildId}:
+    get:
+      operationId: getBuild
+      tags: [publishing]
+      summary: Read the service-bound build and its immutable image reference
+      x-upstream: runtime_image_build
+      x-frontend: {called: false, reason: Native client builds.}
+      parameters:
+        - {name: buildId, in: path, required: true, schema: {type: string, pattern: '^op_[a-f0-9]{32}$'}}
+        - {name: serviceRef, in: query, required: true, schema: {$ref: '#/components/schemas/ServiceRef'}}
+      responses:
+        '200': {description: Build state including operationId and serviceRef. Ready includes immutable imageRef.}
+        default: {description: Validation or tenant operation failed}
   /healthz:
     get:
       operationId: getHealth
