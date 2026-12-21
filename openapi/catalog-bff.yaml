@@ -84,7 +84,7 @@ paths:
       operationId: registerService
       tags: [publishing]
       summary: Register a draft (paused) service in a verified organization
-      description: Defaults to the active organization. Admins of the selected organization can register drafts. Operators require an explicit UserHub project operator grant with scopeRef catalog/TENANT/PROJECT for TENANT/PROJECT/SERVICE drafts. This grants no lifecycle or price authority.
+      description: Defaults to the active organization. Admins of the selected organization can register drafts. Operators require an explicit UserHub project operator grant with scopeRef catalog/TENANT/PROJECT for TENANT/PROJECT/SERVICE drafts. The /register suffix is also accepted. This grants no lifecycle or price authority.
       x-upstream: billing_catalog_service_register
       x-frontend: {called: true}
       requestBody:
@@ -159,6 +159,11 @@ paths:
       tags: [publishing]
       summary: Publish an immutable price version (fixed amount and/or metered components)
       description: Billing checks that the version matches the service's pricing mode.
+      parameters:
+      - name: ownerTenantRef
+        in: query
+        schema: {type: string, minLength: 1}
+        description: Verified service owner for this request only. Defaults to the active organization. Project operators require an exact catalog/TENANT/PROJECT/price project operator grant.
       x-upstream: billing_service_publish_price
       x-frontend: {called: true}
       requestBody:
@@ -234,6 +239,11 @@ paths:
       operationId: publishService
       tags: [publishing]
       summary: Publish the service after billing checks its price and provider health
+      parameters:
+      - name: ownerTenantRef
+        in: query
+        schema: {type: string, minLength: 1}
+        description: Verified service owner for this request only. Defaults to the active organization. Project operators require an exact catalog/TENANT/PROJECT/publish project operator grant.
       x-upstream: billing_service_publish
       x-frontend: {called: true}
       requestBody:
@@ -258,6 +268,11 @@ paths:
       operationId: setServiceInterfaces
       tags: [publishing]
       summary: Replace the API operations the service declares
+      parameters:
+      - name: ownerTenantRef
+        in: query
+        schema: {type: string, minLength: 1}
+        description: Verified service owner for this request only. Defaults to the active organization. Project operators require an exact catalog/TENANT/PROJECT/interfaces project operator grant.
       x-upstream: billing_service_interfaces_set
       x-frontend: {called: true}
       requestBody:
