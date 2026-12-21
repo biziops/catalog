@@ -303,7 +303,7 @@
     fillSheet(node('header', {}, node('div', {}, node('h2', { id: 'sheet-title', text: row?.description || '交易' }), node('code', { text: id })), close), empty('正在读取分录…'));
     if (!sheet.open) sheet.showModal();
     let t;
-    try { t = await call('book_transaction', { p_transaction: id }); }
+    try { t = await call('book_transaction', { p_scope: SCOPES[r.scope][0], p_transaction: id }); }
     catch (e) {
       if (!e.contract) { fillSheet(sheet.firstChild, empty('交易暂时读不到，请稍后重试。')); return; }
       // Fallback: what the register row already knows.
@@ -368,6 +368,11 @@
       report = await call('book_report', { p_scope: SCOPES[r.scope][0], p_kind: kind, p_start: p.start, p_end: p.end, p_pivot: kind === 'income' ? pivot : null,
         ...(kind === 'ledger' ? { p_cursor: (r.q.get('cursor') || '').split(',').filter(Boolean).pop() || null } : {}) });
     } catch (e) {
+      // SQLSTATE 0A000 (PostgREST 501): the report kind is not implemented yet.
+      if (e.status === 501 || (!e.contract && ['cash', 'ledger'].includes(kind) && e.status === 400)) {
+        if (version === generation) put(head, empty(`${REPORTS.find(([k]) => k === kind)[1]}暂未提供。`));
+        return;
+      }
       if (!e.contract) throw e;
       if (version !== generation) return;
       return put(head, fallbackNote('期间报表要等它上线'), r.scope === 'org'
