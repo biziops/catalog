@@ -27,3 +27,10 @@ func TestBuildBinding(t *testing.T) {
 		t.Fatal("wrong service")
 	}
 }
+
+func TestSourcePathCollisionIsConflict(t *testing.T) {
+	_, e := sourceTree(object{"files": json.RawMessage(`{"Dockerfile":"FROM scratch","src":"","src/app":"hello"}`)})
+	if e == nil || e.status != 409 {
+		t.Fatal(e)
+	}
+}

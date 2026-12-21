@@ -1,4 +1,4 @@
-openapi: 3.0.3
+openapi: 3.1.0
 info:
   title: Catalog BFF
   version: 1.0.0
@@ -111,8 +111,8 @@ paths:
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
                 ttlSeconds: {type: integer, minimum: 300, maximum: 2592000}
                 public: {type: boolean, default: false}
-                namespace: {type: string, minLength: 1, maxLength: 63}
-                image: {type: string, maxLength: 512}
+                namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+                image: {$ref: '#/components/schemas/WorkloadImage'}
                 port: {type: integer, minimum: 1024, maximum: 65535}
       responses:
         '202':
@@ -147,10 +147,10 @@ paths:
               properties:
                 runtime: {type: string, enum: [native, managed], default: native}
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
-                namespace: {type: string, minLength: 1, maxLength: 63}
-                image: {type: string, maxLength: 512}
+                namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+                image: {$ref: '#/components/schemas/WorkloadImage'}
                 port: {type: integer, minimum: 1024, maximum: 65535}
-                expectedImage: {type: string, maxLength: 512}
+                expectedImage: {type: string, minLength: 1, maxLength: 512}
       responses:
         '202':
           description: Workload result. Check status for rollout readiness.
@@ -184,8 +184,8 @@ paths:
               properties:
                 runtime: {type: string, enum: [native, managed], default: native}
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
-                namespace: {type: string, minLength: 1, maxLength: 63}
-                expectedImage: {type: string, maxLength: 512}
+                namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+                expectedImage: {type: string, minLength: 1, maxLength: 512}
       responses:
         '202':
           description: Workload result. Check status for rollout readiness.
@@ -219,7 +219,7 @@ paths:
               properties:
                 runtime: {type: string, enum: [native, managed], default: native}
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
-                namespace: {type: string, minLength: 1, maxLength: 63}
+                namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
       responses:
         '200':
           description: Workload result. Check status for rollout readiness.
@@ -245,11 +245,17 @@ paths:
               additionalProperties: false
               required: [serviceRef, files]
               properties:
-                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
-                credentialRef: {type: string, description: Opaque Harbor credential reference when several registries are available}
+                serviceRef: {$ref: '#/components/schemas/BuildServiceRef'}
+                credentialRef: {type: string, minLength: 1, maxLength: 256, description: Opaque Harbor credential reference when several registries are available}
                 files:
                   type: object
                   description: Relative paths mapped to UTF-8 text. Include Dockerfile. Combined JSON limit 64 KiB.
+                  required: [Dockerfile]
+                  properties:
+                    Dockerfile: {type: string, minLength: 1}
+                  propertyNames:
+                    maxLength: 240
+                    pattern: '^(?!.*(?:^|/)(?:\.|\.\.|\.git)(?:/|$))[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$'
                   maxProperties: 128
                   additionalProperties: {type: string}
       responses:
@@ -272,11 +278,17 @@ paths:
               additionalProperties: false
               required: [serviceRef, files]
               properties:
-                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
-                credentialRef: {type: string, description: Opaque Harbor credential reference when several registries are available}
+                serviceRef: {$ref: '#/components/schemas/BuildServiceRef'}
+                credentialRef: {type: string, minLength: 1, maxLength: 256, description: Opaque Harbor credential reference when several registries are available}
                 files:
                   type: object
                   description: Relative paths mapped to UTF-8 text. Include Dockerfile. Combined JSON limit 64 KiB.
+                  required: [Dockerfile]
+                  properties:
+                    Dockerfile: {type: string, minLength: 1}
+                  propertyNames:
+                    maxLength: 240
+                    pattern: '^(?!.*(?:^|/)(?:\.|\.\.|\.git)(?:/|$))[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$'
                   maxProperties: 128
                   additionalProperties: {type: string}
       responses:
@@ -291,7 +303,7 @@ paths:
       x-frontend: {called: false, reason: Native client builds.}
       parameters:
         - {name: buildId, in: path, required: true, schema: {type: string, pattern: '^op_[a-f0-9]{32}$'}}
-        - {name: serviceRef, in: query, required: true, schema: {$ref: '#/components/schemas/ServiceRef'}}
+        - {name: serviceRef, in: query, required: true, schema: {$ref: '#/components/schemas/BuildServiceRef'}}
       responses:
         '200': {description: Build state including operationId and serviceRef. Ready includes immutable imageRef.}
         default: {description: Validation or tenant operation failed}
@@ -440,7 +452,7 @@ paths:
               required: [sourceRef]
               properties:
                 sourceRef: {type: string, minLength: 1, maxLength: 500, pattern: '\S'}
-                fixedAmountMinor: {type: integer, minimum: 1, maximum: 9007199254740992, nullable: true}
+                fixedAmountMinor: {type: [integer, 'null'], minimum: 1, maximum: 9007199254740992}
                 components:
                   type: array
                   maxItems: 100
@@ -451,7 +463,7 @@ paths:
                     properties:
                       meter_code: {type: string, pattern: '^[a-z][a-z0-9_]{1,63}$'}
                       display_unit: {type: string, minLength: 1, maxLength: 80}
-                      bundle_quantity: {type: number, exclusiveMinimum: true, minimum: 0, maximum: 1000000000000000}
+                      bundle_quantity: {type: number, exclusiveMinimum: 0, maximum: 1000000000000000}
                       amount_minor: {type: integer, minimum: 1, maximum: 9007199254740992}
             example: {sourceRef: catalog/acme/search.v1/2026-12-21, fixedAmountMinor: 9900, components: []}
       responses:
@@ -563,8 +575,7 @@ paths:
                       summary: {type: string, maxLength: 200}
                 source:
                   description: Address of the full contract; empty or null clears it.
-                  type: string
-                  nullable: true
+                  type: [string, 'null']
                   maxLength: 500
                   pattern: '^(https://\S+)?$'
             example: {interfaces: [{method: GET, path: '/v1/search', summary: Search documents}], source: 'https://search.acme.example/openapi.json'}
@@ -788,9 +799,18 @@ components:
       required: true
       schema: {type: string, format: uuid, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'}
   schemas:
+    BuildServiceRef:
+      type: string
+      maxLength: 128
+      pattern: '^[a-z0-9][a-z0-9._-]*/[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$'
+    WorkloadImage:
+      type: string
+      maxLength: 512
+      description: The repository suffix must match the project and service of serviceRef.
+      pattern: '^registry\.re8ch\.com/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*@sha256:[a-f0-9]{64}$'
     ServiceRef: {type: string, pattern: '^[a-z0-9][a-z0-9._/-]{2,127}$'}
     ServiceName: {type: string, minLength: 1, maxLength: 120, pattern: '\S'}
-    ServiceDescription: {type: string, maxLength: 2000, nullable: true}
+    ServiceDescription: {type: [string, 'null'], maxLength: 2000}
     EndpointRef: {type: string, minLength: 1, maxLength: 500}
     PricingMode: {type: string, enum: [fixed, metered, fixed_and_metered]}
     ProviderKind: {type: string, enum: [bifurcate, connectool, among_clusters]}
