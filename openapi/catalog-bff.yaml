@@ -84,7 +84,7 @@ paths:
       operationId: registerService
       tags: [publishing]
       summary: Register a draft (paused) service owned by the active organization
-      description: Requires the admin role in the active organization, which becomes the owner.
+      description: Active organization admins can register drafts. Operators require an explicit UserHub project operator grant with scopeRef catalog/TENANT/PROJECT for TENANT/PROJECT/SERVICE drafts. This grants no lifecycle or price authority.
       x-upstream: billing_catalog_service_register
       x-frontend: {called: true}
       requestBody:
