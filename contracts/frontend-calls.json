@@ -43,108 +43,26 @@
       "contract": "native-catalog"
     },
     {
-      "contract": "native-ledger",
-      "issue": "biziops/identity-gitops#517"
+      "contract": "native-ledger"
     }
   ],
-  "notCalled": {},
+  "notCalled": {
+    "native-ledger": {
+      "my_wallets": "页面从 billing_wallets 读钱包和余额（同一数据加上下文和按服务结算）。",
+      "credit_wallet_read": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "credit_reconcile": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "funds_pool_create": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "funds_pool_read": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "funds_pool_deposit": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "funds_pool_withdraw": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "credit_exchange_quote": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "credit_exchange_execute": "Catalog 还没有页面使用它（catalog#73 账本与操作覆盖待做）。",
+      "bifurcate_measurement_record": "由计量网关用服务身份调用，不由页面调用。",
+      "bifurcate_measurement_settle": "由计量网关用服务身份调用，不由页面调用。",
+      "bifurcate_measurement_refund": "提供方退款页面尚未做（console.js 操作登记表标注「待提供方页面」）。"
+    }
+  },
   "pending": [
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "bifurcate_model_read",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "bifurcate_model_register",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "bifurcate_quota_close",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "bifurcate_quota_create",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "bifurcate_quota_read",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "bifurcate_quota_reconcile",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "bifurcate_resource_quotas",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "bifurcate_resource_usage",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "billing_wallets",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "book_accounts",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "book_quotas",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "book_register",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "book_report",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "book_transaction",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "credit_wallet_ensure",
-      "issue": "biziops/identity-gitops#517"
-    },
-    {
-      "surface": "identity-rpc",
-      "method": "POST",
-      "operation": "my_journal",
-      "issue": "biziops/identity-gitops#517"
-    },
     {
       "surface": "identity-rpc",
       "method": "POST",
