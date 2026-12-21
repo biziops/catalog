@@ -234,7 +234,7 @@ paths:
       tags: [publishing]
       summary: Upload text files and build a signed Harbor image
       description: Requires source, build and image grants plus a Ready build-push registry. No Git checkout.
-      x-upstream: runtime_image_build
+      x-upstream: harbor-supply-chain POST /v1/catalog/builds
       x-frontend: {called: false, reason: Native client builds.}
       requestBody:
         required: true
@@ -254,6 +254,33 @@ paths:
                   additionalProperties: {type: string}
       responses:
         '200': {description: Build state including operationId and serviceRef. Ready includes immutable imageRef.}
+        default: {description: Validation or tenant operation failed}
+  /catalog/v1/builds/authorize:
+    post:
+      operationId: authorizeInlineBuild
+      tags: [publishing]
+      summary: Validate inline source and resolve the authorized worker inputs without submitting a build
+      description: Requires source, build and image grants plus a Ready build-push registry. No Git checkout.
+      x-upstream: service_instance_list
+      x-frontend: {called: false, reason: Native client builds.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, files]
+              properties:
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                credentialRef: {type: string, description: Opaque Harbor credential reference when several registries are available}
+                files:
+                  type: object
+                  description: Relative paths mapped to UTF-8 text. Include Dockerfile. Combined JSON limit 64 KiB.
+                  maxProperties: 128
+                  additionalProperties: {type: string}
+      responses:
+        '200': {description: Canonical worker request including source and opaque credential reference. No secret material.}
         default: {description: Validation or tenant operation failed}
   /catalog/v1/builds/{buildId}:
     get:

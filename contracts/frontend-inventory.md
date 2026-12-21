@@ -45,6 +45,7 @@
 
 ## 不由页面调用的操作
 
+- catalog-bff · `authorizeInlineBuild`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `confirmQuote`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `createBuild`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `deployWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
