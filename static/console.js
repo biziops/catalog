@@ -326,6 +326,33 @@
   const toMinor = (text) => { if (!/^\d+(\.\d{1,2})?$/.test(text)) throw local('金额请写成人民币元，最多两位小数，例如 12.50。'); const [a, b = ''] = text.split('.'); return Number(BigInt(a) * 100n + BigInt((b + '00').slice(0, 2))); };
   const mode = [['fixed', '固定价'], ['metered', '按量'], ['fixed_and_metered', '固定价＋按量']];
 
+  function attachSignals(sheet, rows, pricing) {
+    const { node } = K();
+    const list = node('ul', { 'aria-live': 'polite' });
+    const panel = node('section', { class: 'card wide' },
+      node('h3', { text: 'Siren · 可观测性建议' }), list,
+      node('p', { class: 'note', text: '以上为接入建议。指标、日志与调用链可通过 OTLP 上报，实际可用性需在当前组织核验。请勿将账号、原始路径或请求编号用作指标标签。' }));
+    const endpoint = sheet.querySelector('[name=endpointRef]');
+    const price = sheet.querySelector('[name=pricingMode]');
+    function update() {
+      const operations = rows ? [...rows.children].map(row => ({
+        method: row.querySelector('select').value, path: row.querySelector('[name=path]').value.trim()
+      })) : [];
+      const hints = serviceSignals(endpoint?.value.trim() || '', operations, price?.value || pricing);
+      list.replaceChildren(...hints.map(text => node('li', { text })));
+    }
+    if (rows) {
+      rows.closest('form').append(panel);
+      rows.addEventListener('input', update);
+      rows.closest('form').addEventListener('click', () => queueMicrotask(update));
+    } else {
+      endpoint.closest('label').after(panel);
+    }
+    endpoint?.addEventListener('input', update);
+    price?.addEventListener('change', update);
+    update();
+  }
+
   function openRegister() {
     const { node, sheet, closeButton, reload } = K();
     if (sheet.dataset.ref === 'register' && sheet.open) return;
@@ -343,6 +370,7 @@
         setTimeout(() => { location.hash = 'publish/service/' + encodeURIComponent(v.serviceRef); }, 600);
         return '已登记。接下来发布价格版本。';
       }) : node('p', { text: '只有当前组织的 admin 能登记服务。' }));
+    if (isAdmin()) attachSignals(sheet);
     if (!sheet.open) sheet.showModal();
   }
 
@@ -431,6 +459,7 @@
       node('h3', { id: 'edit-4', text: '5. 发布' }),
       node('p', { class: 'note', text: '发布时服务端核对价格与计价模式一致，并检查交付端点健康；通过后服务出现在其他组织的目录里，可以开通。' }),
       admin ? form([], s.lifecycle === 'published' ? '重新发布' : '健康校验并发布', async () => { await catalogApi('publishService', { params, body: {} }); return after('已发布。'); }) : deny());
+    if (admin) attachSignals(sheet, opRows, s.pricing_mode);
     if (!sheet.open) { sheet.showModal(); sheet.scrollTop = 0; }
   }
 
