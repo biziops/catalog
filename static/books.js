@@ -3,7 +3,6 @@
   const screen = $('#screen'), session = $('#session');
   let user, data, org, wallet, currency, query = '', section = 'available', page = 0, busy = false, generation = 0;
   const modelRoute = () => /^#bifurcate(?:\/([a-f0-9-]{36}))?$/i.exec(location.hash);
-  const book = () => location.hash === '#book';
   const money = (v, scale) => {
     const n = BigInt(v), digits = (n < 0n ? -n : n).toString().padStart(scale + 1, '0');
     return (n < 0n ? '−' : '') + BigInt(scale ? digits.slice(0, -scale) : digits).toLocaleString('en-US')
@@ -16,39 +15,31 @@
     '<option value="'+i+'" '+(key===picked?'selected':'')+'>'+esc(name)+'</option>').join('');
   const metric = (label, value) => '<div><small>'+label+'</small><strong>'+esc(value)+'</strong></div>';
   const table = (headers,rows) => '<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
-  // Pages owned here; catalog.js owns #services and #api. The navigator marks the current link.
-  const ours = () => /^#(book|statements|bifurcate)(\/|$)/.test(location.hash);
-  function highlight(){}
+  // This file owns the session (sign-in, billing_wallets every 30 s, broadcast as the
+  // catalog-book event) and the #bifurcate page. ledger.js owns #ledger and renders the
+  // former #statements page through window.catalogLegacy; catalog.js owns #services and #api.
+  const ours = () => /^#bifurcate(\/|$)/.test(location.hash);
   function welcome(message=''){
     if(!ours())return;
-    screen.innerHTML='<section class="welcome card gate"><div><h2>'+
-      (modelRoute()?'登录后配置 Bifurcate 资源':book()?'登录后查看个人账本':'登录后查看经营报表')+'</h2><p>'+(modelRoute()?'使用当前组织的钱包配置公开模型和计量预算。':book()?'查看每笔 Credit 的去向，核对可用余额和预留额度。':'切换组织，查看公开服务的收入、退款和平台费。')+
+    screen.innerHTML='<section class="welcome card gate"><div><h2>登录后配置 Bifurcate 资源</h2><p>使用当前组织的钱包配置公开模型和计量预算。'+
       '</p><button class="primary" id="enter">通过 User Hub 登录　↗</button><p role="status">'+esc(message)+'</p></div><img src="/register.svg" alt=""></section>';
     $('#enter').onclick=signIn;
   }
   function render(){
     if(!ours())return;
     if (!data) {if (!token()) welcome(); else screen.innerHTML=empty('正在读取账本…');return;}
-    if(modelRoute()) return configureModel(screen, data, modelRoute()[1]);
-    const memberships = user.memberships.filter(m=>m.status==='active');
-    if(!memberships.some(m=>m.tenantRef===org)) org=memberships.find(m=>m.tenantRef===user.activeTenantRef)?.tenantRef || memberships[0]?.tenantRef;
-    const wallets=data.wallets.filter(w=>w.ownerKind==='personal' && w.ownerRef===user.userId);
-    const current=wallets.find(w=>w.id===wallet)||wallets[0];
-    if(wallet!==current?.id){page=0;cursors=['start'];}
-    wallet=current?.id;
-    const choices=book()?wallets.map(w=>[w.id,w.unit]):memberships.map(m=>[m.tenantRef,m.displayName||m.tenantRef]);
-    const items=org?data.services.filter(s=>s.org===org):[];
-    screen.innerHTML='<div class="heading"><div class="actions">'+
-      (choices.length?'<label>'+(book()?'账户':'组织')+' <select id="pick">'+options(choices,book()?wallet:org)+'</select></label>':'')+
-      '<a href="#bifurcate">Bifurcate 资源配置</a><button id="reload">↻ 刷新</button></div></div><div id="panel"></div><p class="stamp">GnuCash · '+esc(date(data.asOf))+' 更新　/　每 30 秒刷新</p>';
-    if($('#pick')) $('#pick').onchange=e=>{
-      const key=choices[Number(e.target.value)][0];
-      if(book()) wallet=key; else org=key;
-      currency=null;page=0;cursors=['start'];query='';render();
-    };
-    $('#reload').onclick=sync;
-    if(book()) journal(current); else services(items);
+    configureModel(screen, data, modelRoute()[1]);
   }
+  // The former #statements page for the active organization, drawn into a panel that
+  // ledger.js owns (账本 → 报表 → 按服务).
+  let panelBox=null;
+  function statements(panel){
+    panelBox=panel;
+    if(!data){panel.innerHTML=empty('正在读取账本…');return;}
+    org=user.activeTenantRef;
+    services(data.services.filter(s=>s.org===org));
+  }
+  window.catalogLegacy={statements};
   let period, view=0, cursors=['start'];
   function reports(items){
     const periods=data.periods||[], box=$('#reports');
@@ -259,14 +250,16 @@
     if(!units.includes(currency)) currency=units[0];
     const rows=statements.filter(x=>x.unit===currency);
     const total=key=>rows.length?money(rows.reduce((sum,x)=>sum+BigInt(x[key]),0n),rows[0].scale):'—';
-    $('#panel').innerHTML='<section id="reports"></section><div class="line"><h2>累计结算</h2>'+(units.length?'<select aria-label="结算币种" id="currency">'+options(units.map(u=>[u,u]),currency)+'</select>':'')+'</div>'+
+    if(!panelBox?.isConnected)return;
+    const box=panelBox;
+    box.innerHTML='<section id="reports"></section><div class="line"><h2>累计结算</h2>'+(units.length?'<select aria-label="结算币种" id="currency">'+options(units.map(u=>[u,u]),currency)+'</select>':'')+'</div>'+
       '<div class="stats">'+metric('净入账',total('net'))+metric('结算收入 · 4110',total('4110'))+metric('退款 · 4910',total('4910'))+metric('平台费净额',total('fee'))+'</div>'+
       '<p class="note">净入账 = 结算收入 − 退款 − 平台费净额。未分摊的设备、网络等成本不计入此处。</p>'+
       '<div class="line"><h2>公开服务 <span>'+items.length+'</span></h2><input type="search" id="search" placeholder="搜索名称或服务标识" aria-label="搜索服务"></div><div id="rows"></div><div class="line"><h2>组织资源</h2><button id="usage">核对配额与用量</button></div><section id="usage-panel"></section>';
     if (org === 're8ch' && user.activeTenantRef === org) {
       const images = document.createElement('section');
       images.id = 'images';
-      $('#panel').prepend(images);
+      box.prepend(images);
       renderImages(images);
       const access = document.createElement('section');
       access.id = 'harbor-access';
@@ -275,7 +268,7 @@
     }
     $('#usage').onclick=()=>resources($('#usage-panel'),org);
     reports(items);
-    if($('#currency')) $('#currency').onchange=e=>{currency=units[e.target.value];render();};
+    if($('#currency')) $('#currency').onchange=e=>{currency=units[e.target.value];statements(box);};
     function list(){
       const filtered=items.filter(s=>(s.name+' '+s.ref).toLowerCase().includes(query.toLowerCase()));
       $('#rows').innerHTML=!filtered.length? empty(items.length?'未找到匹配的服务':'这个组织还没有公开服务。'):
@@ -286,33 +279,6 @@
         }));
     }
     $('#search').value=query;$('#search').oninput=e=>{query=e.target.value;list();};list();
-  }
-  async function journal(w){
-    if(!w){$('#panel').innerHTML=empty('还没有个人 Credit 账户。首次开通账户后，流水会显示在这里。');return;}
-    const panel=$('#panel');
-    panel.innerHTML=empty('正在读取凭证…');
-    try{
-    const {items:lines,next,count}=await ledgerRpc('my_journal',{
-      wallet_id:w.id,section,cursor_before:cursors[page]
-    });
-    if(!panel.isConnected)return;
-    if(next!=null&&!/^[0-9a-f]{32}$/.test(next))throw Error();
-    const rows=lines.map(j=>{
-      const credit=BigInt(j.delta)>0n;
-      return '<tr><td>'+esc(date(j.posted))+'<code>'+esc(j.transaction)+'</code></td><td>'+esc(labels[j.kind]||j.kind)+
-        '</td><td class="plus">'+(credit?money(j.delta,w.scale):'—')+'</td><td>'+(!credit?money(-BigInt(j.delta),w.scale):'—')+'</td><td>'+money(j.balance,w.scale)+'</td></tr>';
-    });
-    $('#panel').innerHTML='<div class="stats pair">'+metric('可用 · '+esc(w.unit),money(w.atoms,w.scale))+metric('已预留 · '+esc(w.unit),money(w.reserved,w.scale))+'</div>'+
-      '<div class="line"><h2>账户流水</h2><select aria-label="账户分类" id="section">'+options([['available','可用账户'],['reserved','预留账户']],section)+'</select></div>'+
-      '<p class="note">预留和释放是账户间划转。结算时查看预留账户的实际支出。</p>'+
-      (rows.length?table(['时间 / 凭证号','业务','转入','转出','余额'],rows):empty('此账户暂无流水。'))+
-      '<div class="pager"><button id="prev" '+(!page?'disabled':'')+'>上一页</button> '+(page+1)+' / '+Math.max(1,Math.ceil(Number(count)/20))+' · 共 '+esc(String(count))+' 条'+' <button id="next" '+(!next?'disabled':'')+'>下一页</button></div>';
-    $('#section').onchange=e=>{section=Number(e.target.value)?'reserved':'available';page=0;cursors=['start'];render();};
-    $('#prev').onclick=()=>{page--;render();};$('#next').onclick=()=>{cursors[++page]=next;render();};
-    }catch(error){
-      if(panel.isConnected&&sessionRejected(error))return clear();
-      if(panel.isConnected)panel.innerHTML=empty('流水暂不可用。请刷新重试。');
-    }
   }
   function clear(){
     generation++;user=data=org=wallet=currency=null;page=0;cursors=['start'];query='';busy=false;
@@ -327,6 +293,7 @@
       if(version!==generation)return;
       if(!u?.userId||!Array.isArray(u.memberships)||!d.asOf||!Array.isArray(d.journal)||!Array.isArray(d.services))throw Error('invalid book');
       user=u;data=d;render();
+      if(panelBox?.isConnected&&!document.querySelector('#images button:disabled, #harbor-access button:disabled, #panel :focus'))statements(panelBox);
       window.dispatchEvent(new CustomEvent('catalog-book',{detail:d}));
     }catch(e){
       if(version!==generation)return;
@@ -338,12 +305,12 @@
   }
   async function signIn(){try{await startLogin();}catch{welcome('无法连接 User Hub，请重试。');}}
   session.onclick=()=>token()?clear():signIn();
-  window.addEventListener('hashchange',()=>{page=0;cursors=['start'];render();});
+  window.addEventListener('hashchange',render);
+  window.addEventListener('catalog-book-refresh',sync);
   window.addEventListener('pageshow',e=>{if(e.persisted){data=null;if(ours())screen.replaceChildren();token()?sync():welcome();}});
   // A session handed over by User Hub (or a sign-out in another tab) arrives without a reload.
   window.addEventListener('catalog-session-change',()=>{if(token()){session.textContent='退出登录';data=null;render();sync();}else if(user||data)clear();else{session.textContent='登录';welcome();}});
   setInterval(()=>{if(!modelRoute()&&!document.querySelector('#images button:disabled, #harbor-access button:disabled')&&!document.hidden&&!['INPUT','SELECT'].includes(document.activeElement.tagName))sync();},30000);
-  highlight();
   window.catalogReady=finishLogin();
   window.catalogReady.then(()=>{if(!token())return welcome();session.textContent='退出登录';return sync();}).catch(()=>welcome('无法验证登录，请重新连接。'));
 })();
