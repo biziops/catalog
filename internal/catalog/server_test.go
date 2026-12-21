@@ -438,3 +438,34 @@ func TestCatalogManagementRPCs(t *testing.T) {
 		}
 	}
 }
+
+func TestReservedBuildMethodAndWorkloadBinding(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/user", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"id":"actor"}`) })
+	mux.HandleFunc("/rpc/my_tenant_runtime_contexts", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[{"tenant_ref":"current","tenant_role":"admin","is_active":true}]`)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { t.Errorf("unexpected upstream %s", r.URL.Path) })
+	backend := httptest.NewServer(mux)
+	defer backend.Close()
+	s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL, BillingRWURL: backend.URL, BillingRWToken: "test"}, http.NotFoundHandler())
+	for _, tc := range []struct {
+		method, path, body string
+		want               int
+	}{
+		{"GET", "builds/authorize", "", 405},
+		{"HEAD", "builds/authorize", "", 405},
+		{"GET", "builds/invalid", "", 400},
+		{"POST", "workloads/deploy", `{"serviceRef":"current/tools/demo","namespace":"current","image":"broken","port":8080}`, 400},
+		{"POST", "workloads/deploy", `{"serviceRef":"current/tools/demo","namespace":"current","image":"registry.re8ch.com/current/tools/other@sha256:` + strings.Repeat("a", 64) + `","port":8080}`, 409},
+	} {
+		req := httptest.NewRequest(tc.method, "/catalog/v1/"+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer actor")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, req)
+		if w.Code != tc.want || tc.want == 405 && w.Header().Get("Allow") != "POST" {
+			t.Errorf("%s %s got %d want %d %s", tc.method, tc.path, w.Code, tc.want, w.Body.String())
+		}
+	}
+}

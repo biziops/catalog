@@ -173,7 +173,11 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			}
 			revision = workloadRevision{image, *port}
 			if !revision.valid(ref) {
-				reply(w, invalid("image must match project/service and digest"))
+				if workloadImage.MatchString(image) {
+					reply(w, fail(http.StatusConflict, "image does not belong to the requested service"))
+				} else {
+					reply(w, invalid("image must match project/service and digest"))
+				}
 				return
 			}
 		}

@@ -41,7 +41,7 @@ func sourceTree(o object) (map[string]string, *apiError) {
 				return nil, invalid("invalid source path")
 			}
 			if _, exists := files[strings.Join(parts[:i], "/")]; exists {
-				return nil, invalid("source path collision")
+				return nil, fail(http.StatusConflict, "source path collision")
 			}
 		}
 	}
@@ -55,6 +55,11 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 	}
 	ref := r.URL.Query().Get("serviceRef")
 	id := r.PathValue("buildId")
+	if id == "authorize" {
+		w.Header().Set("Allow", http.MethodPost)
+		reply(w, fail(http.StatusMethodNotAllowed, "method not allowed"))
+		return
+	}
 	var files map[string]string
 	var credential string
 	stages := []string{"build"}
