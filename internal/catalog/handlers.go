@@ -21,7 +21,9 @@ type route struct {
 }
 
 func (s *Server) routes() []route {
-	return []route{
+	routes := []route{
+		{"GET", "/catalog/v1/runtime", "getServiceRuntime", s.runtimeInfo},
+		{"POST", "/catalog/v1/runtime", "prepareServiceRuntime", s.runtimeInfo},
 		{"GET", "/healthz", "getHealth", func(w http.ResponseWriter, _ *http.Request) { write(w, 200, map[string]any{"ok": true}) }},
 		{"GET", "/catalog/v1/context", "getContext", s.context},
 		{"GET", "/catalog/v1/services", "listServices", s.services},
@@ -40,6 +42,8 @@ func (s *Server) routes() []route {
 		{"GET", "/catalog/v1/usage", "listUsage", s.readView("billing_catalog_usage")},
 		{"GET", "/catalog/v1/earnings", "listEarnings", s.readView("billing_catalog_earnings")},
 	}
+	routes = append(routes, s.buildRoutes()...)
+	return append(routes, s.workloadRoutes()...)
 }
 
 // methodFallback answers paths the contract declares, called with a method it does not declare,
