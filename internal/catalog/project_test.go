@@ -75,3 +75,56 @@ func TestRequestScopedDraft(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicationStageIsolation(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/user", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"id":"actor"}`) })
+	mux.HandleFunc("/rpc/my_tenant_runtime_contexts", func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `[{"tenant_ref":"current","tenant_role":"admin","is_active":true},{"tenant_ref":"other","tenant_role":"operator","is_active":false}]`)
+	})
+	mux.HandleFunc("/rpc/identity_center", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer actor" {
+			t.Error("wrong identity")
+		}
+		io.WriteString(w, `{"organizations":[{"tenantRef":"other","role":"member","permissions":[{"scopeType":"project","scopeRef":"catalog/other/demo","role":"operator"},{"scopeType":"project","scopeRef":"catalog/other/demo/interfaces","role":"operator"},{"scopeType":"project","scopeRef":"catalog/other/pricing/price","role":"operator"},{"scopeType":"project","scopeRef":"catalog/other/public/publish","role":"operator"}]}]}`)
+	})
+	mux.HandleFunc("/rpc/", func(w http.ResponseWriter, r *http.Request) {
+		var p map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			t.Error(err)
+			return
+		}
+		key := "p_manage_tenants"
+		if r.URL.Path == "/rpc/billing_service_publish" {
+			key = "p_tenants"
+		}
+		refs, ok := p[key].([]any)
+		if !ok || len(refs) != 1 || refs[0] != "other" || p["p_actor"] != "actor" {
+			t.Errorf("unexpected RPC %s %v", r.URL, p)
+		}
+		io.WriteString(w, `{}`)
+	})
+	backend := httptest.NewServer(mux)
+	defer backend.Close()
+	s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL, BillingRWURL: backend.URL, BillingRWToken: "test"}, http.NotFoundHandler())
+	for _, tc := range []struct{ verb, path, project, body string }{
+		{"PUT", "interfaces", "demo", `{"interfaces":[{"method":"GET","path":"/v1/items"}]}`},
+		{"POST", "prices", "pricing", `{"fixedAmountMinor":12,"sourceRef":"test"}`},
+		{"POST", "publish", "public", `{}`},
+	} {
+		for _, project := range []string{"demo", "pricing", "public", "missing"} {
+			req := httptest.NewRequest(tc.verb, "/catalog/v1/services/other%2F"+project+"%2Fapp/"+tc.path+"?ownerTenantRef=other", strings.NewReader(tc.body))
+			req.Header.Set("Authorization", "Bearer actor")
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, req)
+			want := 403
+			if tc.project == project {
+				want = 200
+			}
+			if w.Code != want {
+				t.Errorf("%s %s got %d want %d %s", project, tc.path, w.Code, want, w.Body.String())
+			}
+		}
+	}
+}
