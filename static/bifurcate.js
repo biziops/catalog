@@ -103,7 +103,14 @@ async function configureModel(screen, data, id) {
       });
       if (!/^[a-f0-9-]{36}$/.test(result.id)) throw Error();
       form.remove();
+      if (model) window.catalogRememberQuota?.(result.id, model.quota_resource);
       status.textContent = model ? '配额已创建 · ' + result.id : '公开配置链接';
+      if (model) {
+        const link = document.createElement('a');
+        link.href = '/#usage/quotas/' + result.id;
+        link.textContent = '在「用量与配额」查看、对账或关闭这个配额';
+        panel.append(link);
+      }
       if (!model) {
         const link = document.createElement('a');
         link.href = '/#bifurcate/' + result.id;

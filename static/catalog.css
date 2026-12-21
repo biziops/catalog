@@ -228,3 +228,63 @@ table.directory td .svc b{display:block}
 @media (prefers-reduced-transparency:reduce),(forced-colors:active){
   .books :is(button,select,input,a.ghost,.org-current a,.card,.chip,.pill,.svc-icon),.sheet,.sheet :is(button,.card,pre){background:var(--c-surface)}
 }
+/* Operations (biziops/catalog#76): section tabs, opening a service, forms in the sheet. */
+.hero .hero-views a.view-tab{display:inline-flex;align-items:center;gap:8px;border-radius:8px;color:var(--c-muted);padding:0 12px;min-height:32px;text-decoration:none;white-space:nowrap}
+.hero .hero-views a.view-tab:hover{background:var(--c-surface-2);color:var(--c-ink)}
+.hero .hero-views a.view-tab[aria-selected=true]{background:var(--c-ink);color:var(--c-bg);font-weight:500}
+.hero .hero-views a.view-tab span{font-size:var(--fs-caption);opacity:.7;font-variant-numeric:tabular-nums}
+.sheet .open-panel{padding:16px 18px;overflow:visible;background:var(--glass-strong,var(--c-surface))}
+.sheet .open-panel p{margin:0 0 10px}
+.sheet .open-panel .facts{margin:0 0 10px}
+.sheet .open-panel .row{margin-top:10px}
+.sheet .open-panel .card{margin:10px 0}
+.open-msg{padding:8px 12px;border-radius:8px;background:var(--c-surface-2);font-size:var(--fs-body);margin:0 0 10px}
+.open-msg.ok{background:var(--c-ok-bg);color:var(--c-ok)}
+.open-msg.warn{background:var(--c-warn-bg);color:var(--c-warn)}
+.books main#screen .open-msg{margin:0 0 12px}
+.sheet .primary,.books .primary,.sheet button.primary{background:var(--c-accent);border-color:var(--c-accent);color:#fff;font-weight:600}
+.sheet .primary:hover{background:var(--c-accent-hover)}
+.sheet .danger,.books .danger{border-color:#c4372c;color:#c4372c}
+.sheet button:disabled{opacity:.5;cursor:default}
+.sheet .org-pick{display:flex;gap:10px;align-items:center;margin:0 0 4px}
+.sheet .org-pick select{flex:1;min-width:0}
+.sheet select,.sheet input,.sheet textarea{padding:7px 10px;font:inherit;font-size:var(--fs-body);border:1px solid var(--glass-edge);border-radius:8px;background:var(--glass-sheen),var(--glass-fill);box-shadow:var(--glass-hi);color:var(--c-ink);min-width:0}
+.sheet textarea{width:100%;resize:vertical;font-family:var(--font-mono);font-size:var(--fs-caption)}
+.op-form{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:0}
+.op-form>.row,.op-form>.open-msg,.op-form>div:not(.row){grid-column:1/-1}
+.op-field{display:grid;gap:4px;font-size:var(--fs-caption);color:var(--c-muted)}
+.op-field.wide{grid-column:1/-1}
+.op-field input,.op-field select,.op-field textarea{width:100%;color:var(--c-ink)}
+.op-field small{font-weight:400;letter-spacing:0}
+.op-form>.row{margin-top:4px}
+.op-form>.open-msg{margin:0}
+.edit-table td{padding:6px 8px!important}
+.edit-table input,.edit-table select{width:100%}
+.edit-table td:last-child{width:40px}
+.edit-table td:last-child button{padding:4px 8px}
+.edit-steps{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+.edit-steps a{font-size:var(--fs-caption);padding:3px 10px;border:1px solid var(--c-line);border-radius:999px;color:var(--c-muted);text-decoration:none}
+.edit-steps a:hover{border-color:var(--c-accent);color:var(--c-accent)}
+.sheet a.pill{text-decoration:none}
+.books main#screen h3{margin:22px 0 10px}
+.books main#screen h3:first-child{margin-top:0}
+.books main#screen>.toolbar+h3{margin-top:6px}
+.books main#screen .stats{margin-bottom:6px}
+.books main#screen .stats>div:first-child{background:var(--c-inverse);color:var(--c-inverse-ink)}
+.books .ui-link{color:var(--c-accent);text-decoration:none;white-space:nowrap}
+.books .ui-link:hover{text-decoration:underline}
+.books a.primary-ghost{border-color:var(--c-accent);color:var(--c-accent)}
+table.api td:first-child{white-space:nowrap}
+table.api td:first-child code{display:block;margin-top:4px;color:var(--c-ink)}
+table.api td:nth-child(3) code{white-space:normal;word-break:break-word}
+table.directory.api tbody tr{cursor:default}
+.books main#screen .toolbar input{max-width:360px}
+@media(max-width:640px){
+  .op-form{grid-template-columns:1fr}
+  .books main#screen .stats{grid-template-columns:1fr 1fr}
+  table.api td{flex-basis:100%}
+}
+.op-field{align-content:start}
+.op-form>button.sm{grid-column:1/-1;justify-self:start}
+.edit-table td:first-child select{min-width:96px}
+.books .pill,.sheet .pill{white-space:nowrap}

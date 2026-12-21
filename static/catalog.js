@@ -1,7 +1,10 @@
 // Catalog service directory: the services organizations registered in Catalog, what each one
-// exposes (delivery endpoint, metering interfaces and their prices), and how to call Catalog.
-// Data comes only from the signed-in session (catalog_services, billing_wallets); there is no
-// sample fallback. Routes owned here: #services, #services/<ref>, #api. books.js owns the rest.
+// exposes (delivery endpoint, metering interfaces and their prices), opening a service
+// (catalog_reserve → catalog_confirm), the active organization's subscriptions and the
+// person's orders, and the generated call reference. Data comes only from the signed-in
+// session; there is no sample fallback.
+// Routes owned here: #services, #services/<ref>, #subscriptions, #orders, #orders/<id>, #api.
+// console.js owns #usage and #publish through window.catalogPages; books.js owns the rest.
 (() => {
   if (!document.body.classList.contains('books')) return;
   const $id = (id) => document.getElementById(id);
@@ -11,22 +14,13 @@
   const HUB = 'https://auth.re8ch.com/';
   const PAGE = 6;
   const pages = {
-    services: ['服务目录', 'Services'], api: ['调用接口', 'API'], statements: ['经营报表', 'Statements'],
-    book: ['个人账本', 'Personal book'], bifurcate: ['Bifurcate 资源配置', 'Bifurcate'],
+    services: ['服务目录', 'Services'], usage: ['用量与配额', 'Usage'], publish: ['发布管理', 'Publishing'], api: ['调用接口', 'API'],
+    statements: ['经营报表', 'Statements'], book: ['个人账本', 'Personal book'], bifurcate: ['Bifurcate 资源配置', 'Bifurcate'],
   };
   const kinds = { platform: '平台服务', software: '软件服务' };
   const modes = { fixed: '固定价', metered: '按量', fixed_and_metered: '固定价＋按量' };
-  const lifecycles = { published: '已发布', paused: '已暂停', retired: '已下架' };
-  const operations = [
-    ['catalog_services', '列出可见服务', '无', '只读'],
-    ['catalog_subscriptions', '当前活动组织的订阅与权益', '无', '只读'],
-    ['catalog_usage', '当前活动组织的用量', '无', '只读'],
-    ['catalog_earnings', '当前活动组织的收入', '无', '只读'],
-    ['catalog_orders', '最近 50 笔个人订单', '无', '只读'],
-    ['catalog_order', '读取一笔个人订单', 'p_order_id (uuid)', '只读'],
-    ['catalog_reserve', '冻结价格并预留 Credits', 'p_account, p_service_ref, p_scope_hash, p_expires, p_idempotency_key', '预留 Credits'],
-    ['catalog_confirm', '确认报价，结算并签发组织权益', 'p_quote (uuid)', '扣除 Credits'],
-  ];
+  const lifecycles = { draft: '草稿', published: '已发布', paused: '已暂停', retired: '已下架' };
+  const subStates = { active: '生效中', pending: '待生效', cancelled: '已取消', canceled: '已取消', expired: '已到期', suspended: '已暂停' };
   let services = null, book = null, failure = '', loading = false;
   // Service icons: a line glyph chosen by the service family in the reference
   // (platform/<family>.…). The shapes are fixed strings in this file, never from data.
@@ -54,18 +48,25 @@
     box.innerHTML = `<svg viewBox="0 0 24 24">${GLYPHS[family(ref)]}</svg>`;
     return box;
   };
+  let subs = null, orders = null, listFailure = '';
   let filter = { owner: 'all', kind: 'all', query: '', page: 0 };
 
   const route = () => {
     const h = decodeURIComponent(location.hash.slice(1));
-    if (!h || h === 'services') return { page: 'services' };
-    if (h.startsWith('services/')) return { page: 'services', ref: h.slice(9) };
+    if (!h || h === 'services') return { page: 'services', section: 'directory' };
+    if (h.startsWith('services/')) return { page: 'services', section: 'directory', ref: h.slice(9) };
+    if (h === 'subscriptions') return { page: 'services', section: 'subscriptions' };
+    if (h === 'orders') return { page: 'services', section: 'orders' };
+    if (h.startsWith('orders/')) return { page: 'services', section: 'orders', order: h.slice(7) };
+    const [head, ...rest] = h.split('/');
+    if (head === 'usage' || head === 'publish') return { page: head, section: rest[0] || '', id: rest.slice(1).join('/') };
     if (h === 'api') return { page: 'api' };
     if (h === 'book') return { page: 'book' };
     if (h.startsWith('bifurcate')) return { page: 'bifurcate' };
-    return { page: 'statements' };
+    if (h === 'statements') return { page: 'statements' };
+    return { page: 'other' };
   };
-  const mine = () => ['services', 'api'].includes(route().page);
+  const mine = () => ['services', 'api', 'usage', 'publish'].includes(route().page);
   const node = (tag, attrs = {}, ...kids) => {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -84,18 +85,49 @@
     const n = BigInt(String(minor)), neg = n < 0n, d = (neg ? -n : n).toString().padStart(3, '0');
     return (neg ? '−' : '') + '¥' + BigInt(d.slice(0, -2)).toLocaleString('en-US') + '.' + d.slice(-2);
   };
-  const atoms = (v, scale) => {
+  const atoms = (v, scale = 0) => {
+    if (v == null || v === '') return '—';
+    if (!/^-?\d+$/.test(String(v))) return String(v);
     const n = BigInt(String(v)), digits = (n < 0n ? -n : n).toString().padStart(scale + 1, '0');
     return (n < 0n ? '−' : '') + BigInt(scale ? digits.slice(0, -scale) : digits).toLocaleString('en-US') + (scale ? '.' + digits.slice(-scale) : '');
   };
-  const when = (t) => new Date(t).toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const when = (t) => t ? new Date(t).toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
   const orgName = (ref) => book?.context?.memberships?.find((m) => m.tenantRef === ref)?.displayName || ref;
+  const activeRole = () => { const c = book?.context; return c?.memberships?.find((m) => m.tenantRef === c.activeTenantRef && m.status === 'active')?.role || ''; };
+  const serviceName = (ref) => services?.find((s) => s.service_ref === ref)?.name || ref;
   const endpointKind = (ref) => /^https:\/\//i.test(ref || '') ? 'https' : /^finops:/.test(ref || '') ? 'finops' : 'other';
   const status = (s) => s.lifecycle !== 'published' ? ['warn', lifecycles[s.lifecycle] || s.lifecycle]
     : s.provider_healthy ? ['ok', '运行正常'] : ['muted', '健康待确认'];
+  // Database errors come back as English sentences; say what they mean for the person.
+  const reasons = [
+    [/wallet access denied|quote access denied|account access denied/, '这个钱包不属于当前组织，或你在当前组织没有使用钱包的角色（owner、admin 或 billing）。'],
+    [/service unavailable/, '服务未发布，或签发组织的健康检查没有通过。'],
+    [/fixed price unavailable/, '这个服务没有固定价格，不能预订开通。'],
+    [/invalid quote idempotency key/, '幂等键无效。'],
+    [/quote idempotency conflict|23505|unique/, '同一个幂等键已经用于另一份报价。请重新开始。'],
+    [/invalid quote|invalid_parameter/, '报价参数无效：有效期必须在一小时之内。'],
+    [/insufficient|balance/, 'Credits 余额不足。请先在 User Hub 充值。'],
+    [/quote is not reserved/, '报价已经失效（过期或已释放）。请重新开始。'],
+    [/CNY Credits rate unavailable/, '暂时没有人民币兑 Credits 的汇率，稍后再试。'],
+    [/quoted dependency unavailable/, '依赖的服务暂不可用，无法报价。'],
+    [/metered tariff changed/, '按量价格已更新，请重新开始。'],
+    [/settle recorded measurements before closing/, '还有未结算的计量记录，结算后才能关闭配额。'],
+    [/quota consumer denied|quota access denied/, '你在当前组织没有这个配额的权限。'],
+    [/organization role does not permit/, '当前组织的角色不能执行这个操作（需要 admin）。'],
+    [/draft changes require paused or retired/, '修改服务信息时，生命周期只能设为「已暂停」或「已下架」；重新上架请用「发布」。'],
+    [/price does not match service pricing mode/, '价格与计价模式不符：固定价只填固定金额，按量只填计量项，两者都要则都填。'],
+    [/price requires a fixed or metered component/, '价格至少要有固定金额或一个计量项，并填写价格来源。'],
+    [/invalid interface declaration/, '接口操作格式不对：方法须为 GET/POST/PUT/PATCH/DELETE，路径以 / 开头，同一方法和路径不能重复。'],
+    [/service owner access denied|service pricing access denied/, '只有签发组织的 admin 能修改这个服务。'],
+  ];
+  const explain = (error) => {
+    const raw = [error?.detail, error?.message].filter(Boolean).join(' · ');
+    if (error?.status === 401 || error?.message === 'AUTH_REQUIRED') return '登录已失效，请重新登录。';
+    const hit = reasons.find(([re]) => re.test(raw));
+    return hit ? hit[1] : (error?.status ? `请求未成功（${error.status}）` : '网络中断，结果未确认') + (error?.detail ? '：' + error.detail : '。');
+  };
 
-  // Services after the organization filter and search, before the section (kind) filter:
-  // the section tabs count these, so a tab's number is what clicking it shows.
+  // Services after the organization filter and search, before the kind filter.
   const visible = () => {
     const q = filter.query.trim().toLowerCase();
     return (services || []).filter((s) => (filter.owner === 'all' || s.owner_tenant_ref === filter.owner)
@@ -103,29 +135,37 @@
   };
 
   // ---- hero (bound to the page: breadcrumb, title, context, sections) ----
+  function sectionsFor(r) {
+    if (r.page === 'services') return [['#services', '全部服务', services?.length], ['#subscriptions', '我的订阅', subs?.length], ['#orders', '我的订单', orders?.length]]
+      .map(([href, label, n]) => ({ href, label, count: n, on: href.slice(1) === (r.section === 'directory' ? 'services' : r.section) }));
+    return window.catalogPages?.[r.page]?.sections?.(r) || [];
+  }
   function hero() {
-    const r = route(), [zh] = pages[r.page];
+    const r = route(), [zh] = pages[r.page] || pages.statements;
     $id('crumb-page').textContent = zh;
     $id('hero-title').textContent = zh;
     document.title = zh + ' · RE8CH Catalog';
     const signedIn = !!token();
     const ctx = book?.context;
     const active = ctx ? orgName(ctx.activeTenantRef) : '';
-    const subs = {
+    const lines = {
       services: !signedIn ? '组织在 Catalog 上登记的服务、交付端点、计量接口与价格。登录后按你的组织权限显示。'
         : services ? `${services.length} 个可见服务 · 来自 ${new Set(services.map((s) => s.owner_tenant_ref)).size} 个签发组织` + (active ? ` · 当前活动组织 ${active}` : '')
           : '正在读取服务目录…',
-      api: 'Catalog 原生接口经 Identity PostgREST 暴露，使用 User Hub 签发的会话调用。',
+      usage: '当前组织消费的用量、Bifurcate 配额的预算与对账，以及本组织发布的计量模型。',
+      publish: '登记服务、发布价格版本、声明依赖与接口操作，健康校验通过后上架；以及本组织的收入和外援资源。',
+      api: 'Catalog 的全部操作：数据库接口经 Identity PostgREST 暴露，管理接口经 Catalog BFF；都用 User Hub 签发的会话调用。',
       statements: '按组织查看公开服务的收入、退款、平台费和分摊后的损益。',
       book: '个人 Credit 账户的每一笔流水，可用与预留分开记。',
       bifurcate: '用当前组织的钱包配置公开模型和计量预算。',
     };
-    $id('hero-sub').textContent = subs[r.page];
+    $id('hero-sub').textContent = lines[r.page] || '';
     orgCurrent.hidden = !signedIn;
     switchOrg.textContent = (active || '在 User Hub 选择') + ' ↗';
-    search.hidden = !(signedIn && r.page === 'services' && services?.length);
+    const listing = signedIn && r.page === 'services' && r.section === 'directory' && services?.length;
+    search.hidden = !listing;
     if (search.value !== filter.query) search.value = filter.query;
-    orgPick.hidden = !(signedIn && r.page === 'services' && services?.length);
+    orgPick.hidden = !listing;
     if (!orgPick.hidden) {
       const owners = [...new Set(services.map((s) => s.owner_tenant_ref))];
       const want = ['all', ...owners];
@@ -138,16 +178,10 @@
       if (!want.includes(filter.owner)) filter.owner = 'all';
       orgSelect.value = filter.owner;
     }
-    // Section buttons only where a page has sections; the navigator carries the page level.
+    // Second-level sections of the page; the navigator carries the page level.
     views.replaceChildren();
-    if (r.page === 'services' && signedIn && new Set((services || []).map((s) => s.service_kind)).size > 1) {
-      const seen = visible(), counts = { all: seen.length }, present = new Set(services.map((s) => s.service_kind));
-      for (const s of seen) counts[s.service_kind] = (counts[s.service_kind] || 0) + 1;
-      for (const [k, label] of [['all', '全部'], ...Object.entries(kinds)]) {
-        if (k !== 'all' && !present.has(k)) continue;
-        views.append(node('button', { type: 'button', role: 'tab', 'aria-selected': String(filter.kind === k),
-          on: { click: () => { filter.kind = k; filter.page = 0; render(); } } }, label, node('span', { text: String(counts[k] || 0) })));
-      }
+    if (signedIn) for (const s of sectionsFor(r)) {
+      views.append(node('a', { href: s.href, role: 'tab', 'aria-selected': String(!!s.on), class: 'view-tab' }, s.label, s.count != null ? node('span', { text: String(s.count) }) : null));
     }
     views.hidden = !views.children.length;
     markNavigator(r.page);
@@ -166,7 +200,7 @@
 
   // ---- data ----
   async function load() {
-    if (!token()) { services = null; failure = ''; return render(); }
+    if (!token()) { services = subs = orders = null; failure = ''; return render(); }
     if (loading) return;
     loading = true;
     try {
@@ -177,6 +211,17 @@
       if (sessionRejected(error)) { services = null; window.catalogSession?.clear(); }
       else failure = '服务目录暂时读不到（' + (error.status || error.message) + '）。登录会话已保留，可以稍后重试。';
     } finally { loading = false; render(); }
+    loadLists();
+  }
+  // Subscriptions belong to the active organization; orders to the person. Both are small (≤ 50).
+  async function loadLists() {
+    if (!token()) return;
+    const [s, o] = await Promise.allSettled([ledgerRpc('catalog_subscriptions'), ledgerRpc('catalog_orders')]);
+    subs = s.status === 'fulfilled' ? (Array.isArray(s.value?.items) ? s.value.items : []) : null;
+    orders = o.status === 'fulfilled' ? (Array.isArray(o.value) ? o.value : Array.isArray(o.value?.items) ? o.value.items : []) : null;
+    const err = [s, o].find((x) => x.status === 'rejected')?.reason;
+    listFailure = err ? explain(err) : '';
+    if (route().page === 'services') render(); else hero();
   }
 
   // ---- pages ----
@@ -185,31 +230,39 @@
     const r = route();
     if (!mine()) { if (sheet.open) sheet.close(); return; }
     if (r.page === 'api') { if (sheet.open) sheet.close(); return renderApi(); }
+    if (r.page === 'usage' || r.page === 'publish') {
+      if (!token()) { if (sheet.open) sheet.close(); return signedOut(r.page); }
+      return window.catalogPages?.[r.page]?.render(r);
+    }
+    if (r.section === 'subscriptions') { if (sheet.open) sheet.close(); return renderSubscriptions(); }
+    if (r.section === 'orders') { renderOrders(); if (r.order) openOrder(r.order); else if (sheet.open) sheet.close(); return; }
     renderServices();
     if (r.ref && services) openDetail(r.ref); else if (sheet.open) sheet.close();
   }
 
-  function signedOut() {
+  function signedOut(page = 'services') {
+    const what = { services: ['登录后查看组织服务', '服务目录只显示你的组织有权看到的服务。'], usage: ['登录后查看用量与配额', '用量和配额按你在 User Hub 选择的当前组织显示。'],
+      publish: ['登录后管理发布', '只有签发组织的 admin 可以登记、定价和发布服务。'] }[page];
     put(node('section', { class: 'card gate' },
-      node('h2', { text: '登录后查看组织服务' }),
-      node('p', { text: '服务目录只显示你的组织有权看到的服务。登录通过 User Hub 完成，Catalog 不保存你的密码。' }),
+      node('h2', { text: what[0] }),
+      node('p', { text: what[1] + '登录通过 User Hub 完成，Catalog 不保存你的密码。' }),
       node('div', { class: 'row' },
         node('button', { class: 'primary', type: 'button', on: { click: () => startLogin().catch(() => {}) } }, '通过 User Hub 登录 ↗'),
         node('a', { class: 'ghost', href: '#api' }, '先看调用接口')),
       node('p', { class: 'muted', text: '已在 auth.re8ch.com 登录？点右上角 User Hub 按钮，会话会自动带回这里。' })));
   }
+  const gate = (title, text, retry) => node('section', { class: 'card gate' }, node('h2', { text: title }), node('p', { text }),
+    retry ? node('div', { class: 'row' }, node('button', { type: 'button', on: { click: retry } }, '重试')) : null);
 
   function renderServices() {
     if (!token()) return signedOut();
-    if (failure) {
-      return put(node('section', { class: 'card gate' }, node('h2', { text: '暂时读不到' }), node('p', { text: failure }),
-        node('div', { class: 'row' }, node('button', { type: 'button', on: { click: load } }, '重试'))));
-    }
+    if (failure) return put(gate('暂时读不到', failure, load));
     if (!services) return put(node('div', { class: 'card empty', text: '正在读取服务目录…' }));
     const rows = visible().filter((s) => filter.kind === 'all' || s.service_kind === filter.kind);
     const pagesCount = Math.max(1, Math.ceil(rows.length / PAGE));
     filter.page = Math.min(filter.page, pagesCount - 1);
     const shown = rows.slice(filter.page * PAGE, filter.page * PAGE + PAGE);
+    const owned = new Set((subs || []).filter((x) => x.status === 'active').map((x) => x.serviceRef));
     const table = node('table', { class: 'directory' },
       node('thead', {}, node('tr', {}, ['服务', '签发组织', '接口', '计价', '状态'].map((h) => node('th', { scope: 'col', text: h })))),
       node('tbody', {}, shown.map((s) => {
@@ -221,44 +274,118 @@
           node('td', { 'data-label': '接口' }, node('span', { class: 'chip ' + kind, text: kind === 'https' ? 'HTTPS 端点' : kind === 'finops' ? '平台计量' : '端点' }),
             node('small', { text: [s.interfaces?.length ? s.interfaces.length + ' 个接口操作' : '', comps.length ? comps.length + ' 个计量接口' : '无计量接口'].filter(Boolean).join(' · ') })),
           node('td', { 'data-label': '计价' }, modes[s.pricing_mode] || s.pricing_mode, node('small', { text: s.price ? 'v' + s.price.version : '未发布价格' })),
-          node('td', { 'data-label': '状态' }, node('span', { class: 'pill ' + tone, text: label }), s.can_manage ? node('small', { text: '你可管理' }) : null));
+          node('td', { 'data-label': '状态' }, node('span', { class: 'pill ' + tone, text: label }),
+            owned.has(s.service_ref) ? node('small', { text: '已订阅' }) : s.can_manage ? node('small', { text: '你可管理' }) : null));
       })));
     const pager = node('div', { class: 'pager' },
       node('span', { text: rows.length ? `第 ${filter.page + 1} / ${pagesCount} 页 · 共 ${rows.length} 个` : '' }),
       node('button', { type: 'button', disabled: filter.page === 0, on: { click: () => { filter.page--; renderServices(); } } }, '上一页'),
       node('button', { type: 'button', disabled: filter.page >= pagesCount - 1, on: { click: () => { filter.page++; renderServices(); } } }, '下一页'));
+    const present = [...new Set(services.map((s) => s.service_kind))];
+    const kindPick = present.length > 1 ? node('label', { class: 'org-pick' }, node('span', { text: '类型' }),
+      node('select', { on: { change: (e) => { filter.kind = e.target.value; filter.page = 0; renderServices(); } } },
+        [['all', '全部'], ...present.map((k) => [k, kinds[k] || k])].map(([v, t]) => {
+          const n = v === 'all' ? visible().length : visible().filter((s) => s.service_kind === v).length;
+          const o = node('option', { value: v, text: `${t}（${n}）` }); o.selected = filter.kind === v; return o;
+        }))) : null;
     put(
-      node('div', { class: 'toolbar' }, orgPick.hidden ? null : orgPick, node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
+      node('div', { class: 'toolbar' }, orgPick.hidden ? null : orgPick, kindPick, node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
       rows.length ? node('div', { class: 'card table-card' }, table) : node('div', { class: 'card empty', text: services.length ? '没有符合条件的服务。' : '你的组织目前看不到任何已登记的服务。' }),
       rows.length > PAGE ? pager : null,
-      node('p', { class: 'note', text: '服务由签发组织在 Catalog 登记；价格以人民币发布、以 Credits 结算。点一行查看端点、计量接口和调用方式。' }));
+      node('p', { class: 'note', text: '服务由签发组织在 Catalog 登记；价格以人民币发布、以 Credits 结算。点一行查看端点、计量接口，并在详情里开通。' }));
   }
+
+  function renderSubscriptions() {
+    if (!token()) return signedOut();
+    if (subs == null) return put(listFailure ? gate('暂时读不到订阅', listFailure, loadLists) : node('div', { class: 'card empty', text: '正在读取订阅…' }));
+    const active = book?.context ? orgName(book.context.activeTenantRef) : '当前组织';
+    put(
+      node('div', { class: 'toolbar' }, node('span', { class: 'muted', text: `${active} 的订阅与权益。切换组织请到 User Hub。` }), node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: loadLists } }, '↻ 刷新')),
+      subs.length ? node('div', { class: 'card table-card' }, node('table', { class: 'directory' },
+        node('thead', {}, node('tr', {}, ['服务', '状态', '开始', '结束', '权益'].map((h) => node('th', { scope: 'col', text: h })))),
+        node('tbody', {}, subs.map((x) => {
+          const open = () => { location.hash = 'services/' + encodeURIComponent(x.serviceRef); };
+          const ents = Array.isArray(x.entitlements) ? x.entitlements : [];
+          return node('tr', { tabindex: '0', on: { click: open, keydown: (e) => { if (e.key === 'Enter') open(); } } },
+            node('td', { 'data-label': '服务' }, node('b', { text: serviceName(x.serviceRef) }), node('code', { text: x.serviceRef })),
+            node('td', { 'data-label': '状态' }, node('span', { class: 'pill ' + (x.status === 'active' ? 'ok' : 'muted'), text: subStates[x.status] || x.status })),
+            node('td', { 'data-label': '开始', text: when(x.startsAt) }),
+            node('td', { 'data-label': '结束', text: x.endsAt ? when(x.endsAt) : '长期' }),
+            node('td', { 'data-label': '权益' }, ents.length ? ents.map((e) => node('small', { text: `${e.service_ref || x.serviceRef} · ${subStates[e.status] || e.status}` })) : node('small', { text: '—' })));
+        })))) : node('div', { class: 'card empty', text: '当前组织还没有订阅。在服务目录里打开一个服务，点「开通」即可。' }),
+      node('p', { class: 'note', text: '订阅由「开通」或按量服务的首次结算建立；权益决定组织能否调用服务。按量扣费明细见「用量与配额」。' }));
+  }
+
+  // Orders are the person's own, across organizations; the shape is the order service's.
+  const orderId = (o) => o.id || o.order_id || o.orderId || '';
+  const orderAmount = (o) => o.amount_minor ?? o.amountMinor ?? o.total_minor ?? o.totalMinor;
+  const orderWhen = (o) => o.created_at || o.createdAt || o.paid_at || o.paidAt;
+  function renderOrders() {
+    if (!token()) return signedOut();
+    if (orders == null) return put(listFailure ? gate('暂时读不到订单', listFailure, loadLists) : node('div', { class: 'card empty', text: '正在读取订单…' }));
+    put(
+      node('div', { class: 'toolbar' }, node('span', { class: 'muted', text: '你本人的最近 50 笔订单（充值、购买）。' }), node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: loadLists } }, '↻ 刷新')),
+      orders.length ? node('div', { class: 'card table-card' }, node('table', { class: 'directory' },
+        node('thead', {}, node('tr', {}, ['订单', '内容', '金额', '状态', '时间'].map((h) => node('th', { scope: 'col', text: h })))),
+        node('tbody', {}, orders.map((o) => {
+          const id = orderId(o), open = () => { if (id) location.hash = 'orders/' + encodeURIComponent(id); };
+          const amount = orderAmount(o);
+          return node('tr', { tabindex: '0', on: { click: open, keydown: (e) => { if (e.key === 'Enter') open(); } } },
+            node('td', { 'data-label': '订单' }, node('code', { text: id || '—' })),
+            node('td', { 'data-label': '内容' }, node('b', { text: o.title || o.product_name || o.productName || o.service_ref || o.serviceRef || o.kind || '订单' })),
+            node('td', { 'data-label': '金额', text: amount != null ? yuan(amount) : '—' }),
+            node('td', { 'data-label': '状态' }, node('span', { class: 'pill ' + (/paid|settled|complete|succe/.test(o.status || '') ? 'ok' : 'muted'), text: o.status || '—' })),
+            node('td', { 'data-label': '时间', text: when(orderWhen(o)) }));
+        })))) : node('div', { class: 'card empty', text: '还没有订单。' }),
+      node('div', { class: 'row links' }, node('a', { class: 'ghost', href: HUB + '#billing', target: 're8ch-user-hub', rel: 'opener' }, '在 User Hub 充值与开票 ↗')));
+  }
+  async function openOrder(id) {
+    sheet.replaceChildren(node('header', {}, node('div', {}, node('h2', { id: 'sheet-title', text: '订单' }), node('code', { text: id })), closeButton()), node('p', { class: 'muted', text: '正在读取订单…' }));
+    if (!sheet.open) sheet.showModal();
+    try {
+      const o = await ledgerRpc('catalog_order', { p_order_id: id });
+      if (route().order !== id) return;
+      if (!o) return sheet.replaceChildren(sheet.firstChild, node('p', { text: '找不到这笔订单，或它不属于你。' }));
+      sheet.replaceChildren(sheet.firstChild, facts(o));
+    } catch (error) { if (route().order === id) sheet.replaceChildren(sheet.firstChild, node('p', { text: explain(error) })); }
+  }
+  // Key/value view of a record whose fields the page does not interpret.
+  const facts = (obj) => node('dl', { class: 'facts' }, Object.entries(obj).flatMap(([k, v]) => [node('dt', { text: k }),
+    node('dd', {}, v && typeof v === 'object' ? node('pre', { text: JSON.stringify(v, null, 2) }) : /(_at|At)$/.test(k) && v ? when(v) : String(v ?? '—'))]));
 
   function openDetail(ref) {
     const s = services.find((x) => x.service_ref === ref);
     if (!s) {
       sheet.replaceChildren(node('header', {}, node('h2', { id: 'sheet-title', text: '找不到这个服务' }), closeButton()),
         node('p', { text: '服务编号 ' + ref + ' 不在你可见的目录里。它可能已下架，或你当前的组织没有权限。' }));
-    } else sheet.replaceChildren(...detail(s).flat(Infinity).filter(Boolean));
-    if (!sheet.open) sheet.showModal();
-    sheet.scrollTop = 0;
+    } else if (sheet.dataset.ref !== ref || !sheet.open) sheet.replaceChildren(...detail(s).flat(Infinity).filter(Boolean));
+    sheet.dataset.ref = ref;
+    if (!sheet.open) { sheet.showModal(); sheet.scrollTop = 0; }
   }
   const closeButton = () => node('button', { type: 'button', class: 'close', 'aria-label': '关闭', on: { click: () => sheet.close() } }, '✕');
-  sheet.addEventListener('close', () => { if (route().ref) history.replaceState(null, '', '#services'); hero(); });
+  sheet.addEventListener('close', () => {
+    delete sheet.dataset.ref;
+    const r = route();
+    if (r.ref) history.replaceState(null, '', '#services');
+    else if (r.order) history.replaceState(null, '', '#orders');
+    else window.catalogPages?.[r.page]?.closed?.(r);
+    hero();
+  });
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
 
   function detail(s) {
     const [tone, label] = status(s), kind = endpointKind(s.endpoint_ref), comps = s.price?.components || [], ops = Array.isArray(s.interfaces) ? s.interfaces : [];
     const copy = node('button', { type: 'button', class: 'sm', on: { click: () => navigator.clipboard?.writeText(s.service_ref).then(() => { copy.textContent = '已复制'; }) } }, '复制编号');
-    const facts = [['签发组织', orgName(s.owner_tenant_ref)], ['类型', kinds[s.service_kind] || s.service_kind], ['计价模式', modes[s.pricing_mode] || s.pricing_mode],
+    const info = [['签发组织', orgName(s.owner_tenant_ref)], ['类型', kinds[s.service_kind] || s.service_kind], ['计价模式', modes[s.pricing_mode] || s.pricing_mode],
       ['生命周期', lifecycles[s.lifecycle] || s.lifecycle], ['可购买', s.purchasable ? '是' : '否（需已发布且健康）']];
     const statements = (book?.services || []).filter((x) => x.ref === s.service_ref);
-    const call = JSON.stringify({ p_account: '<Credit 账户 ID>', p_service_ref: s.service_ref, p_scope_hash: '<64 位十六进制>', p_expires: '<一小时内的时间>', p_idempotency_key: '<幂等键>' }, null, 2);
     return [
       node('header', {}, node('div', { class: 'svc' }, glyph(s.service_ref), node('div', {}, node('h2', { id: 'sheet-title', text: s.name || s.service_ref }), node('code', { text: s.service_ref }))), closeButton()),
-      node('div', { class: 'row' }, node('span', { class: 'pill ' + tone, text: label }), s.can_manage ? node('span', { class: 'pill', text: '你可管理' }) : null, copy),
+      node('div', { class: 'row' }, node('span', { class: 'pill ' + tone, text: label }), s.can_manage ? node('a', { class: 'pill', href: '#publish/service/' + encodeURIComponent(s.service_ref) }, '你可管理 · 编辑') : null, copy),
       node('p', { class: s.description ? '' : 'muted', text: s.description || '签发组织尚未填写说明。' }),
-      node('dl', { class: 'facts' }, facts.map(([k, v]) => [node('dt', { text: k }), node('dd', { text: v })])),
+      node('dl', { class: 'facts' }, info.map(([k, v]) => [node('dt', { text: k }), node('dd', { text: v })])),
+      node('h3', { text: '开通' }),
+      openPanel(s),
       node('h3', { text: '交付端点' }),
       node('div', { class: 'endpoint' }, node('span', { class: 'chip ' + kind, text: kind === 'https' ? 'HTTPS' : kind === 'finops' ? '平台计量键' : '端点' }),
         kind === 'https' ? node('a', { href: s.endpoint_ref, target: '_blank', rel: 'noopener noreferrer', text: s.endpoint_ref + ' ↗' }) : node('code', { text: s.endpoint_ref })),
@@ -283,11 +410,6 @@
         node('tbody', {}, statements.flatMap((x) => (x.statements || []).map((r) => node('tr', {},
           node('td', { text: orgName(x.org) }), node('td', { text: r.unit }), ...['4110', '4910', 'fee', 'net'].map((k) => node('td', { text: atoms(r[k], r.scale) })))))))) :
         node('p', { class: 'muted', text: book ? '该服务在你的组织中还没有结算记录。' : '正在读取账本…' }),
-      node('h3', { text: '调用方式' }),
-      s.price?.fixed_amount_minor != null
-        ? node('div', {}, node('p', { text: '先预留 Credits 冻结价格，再确认结算。两步都用你的 User Hub 会话：' }),
-          node('pre', { text: `POST ${RPC}/catalog_reserve\nAuthorization: Bearer <User Hub 会话>\n\n${call}\n\nPOST ${RPC}/catalog_confirm\n{"p_quote": "<上一步返回的报价 ID>"}` }))
-        : node('p', { text: '按量服务无需预订：使用时由平台按上面的计量接口记录用量，每小时以 Credits 结算，明细在 User Hub 的账单里。' }),
       node('div', { class: 'row links' },
         node('a', { class: 'ghost', href: HUB + '#billing', target: 're8ch-user-hub', rel: 'opener' }, '在 User Hub 查看余额与账单 ↗'),
         s.can_manage ? node('a', { class: 'ghost', href: '#statements' }, '查看经营报表') : null,
@@ -295,24 +417,137 @@
     ];
   }
 
+  // ---- opening a service: catalog_reserve freezes the price and reserves Credits, catalog_confirm
+  // settles and grants the organization's entitlement. The intent (wallet, idempotency key, expiry,
+  // scope) is kept in this tab before the first call, so a retry after a lost reply repeats the
+  // same request and the database returns the same quote instead of reserving twice.
+  const intentKey = (ref) => 're8ch.catalog.open.' + ref;
+  const readIntent = (ref) => { try { const i = JSON.parse(sessionStorage.getItem(intentKey(ref)) || 'null'); return i && new Date(i.expires) > new Date() ? i : null; } catch { return null; } };
+  const saveIntent = (ref, i) => i ? sessionStorage.setItem(intentKey(ref), JSON.stringify(i)) : sessionStorage.removeItem(intentKey(ref));
+  const sha256 = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+  function openPanel(s) {
+    const box = node('div', { class: 'open-panel card' });
+    const draw = (message = '', tone = '') => box.replaceChildren(...openSteps(s, draw, message, tone).flat(Infinity).filter(Boolean));
+    draw();
+    return box;
+  }
+  function openSteps(s, draw, message, tone) {
+    const say = message ? node('p', { class: 'open-msg ' + tone, role: 'status', text: message }) : null;
+    const ctx = book?.context;
+    if (!s.purchasable) return [node('p', { class: 'muted', text: '暂不可开通：服务需要已发布且签发组织的健康检查通过。' })];
+    if (!ctx) return [node('p', { class: 'muted', text: '正在读取当前组织与钱包…' })];
+    const metered = s.price?.fixed_amount_minor == null;
+    const role = activeRole();
+    if (!['owner', 'admin', 'billing'].includes(role)) return [node('p', { text: `开通由组织付款，需要当前组织（${orgName(ctx.activeTenantRef)}）的 owner、admin 或 billing 角色；你的角色是 ${role || '未知'}。` }),
+      node('a', { class: 'ghost', href: HUB + '#organizations', target: 're8ch-user-hub', rel: 'opener' }, '在 User Hub 切换组织 ↗')];
+    const wallets = (book.wallets || []).filter((w) => w.ownerKind === 'organization' && w.ownerRef === ctx.activeTenantRef && w.unit === 'CREDITS');
+    if (!wallets.length) return [node('p', { text: `${orgName(ctx.activeTenantRef)} 还没有 CREDITS 钱包。先在 User Hub 为组织充值，钱包会随之开通。` }),
+      node('a', { class: 'ghost', href: HUB + '#billing', target: 're8ch-user-hub', rel: 'opener' }, '去 User Hub 充值 ↗')];
+    const intent = readIntent(s.service_ref);
+    const done = (subs || []).find((x) => x.serviceRef === s.service_ref && x.status === 'active');
+    const wallet = wallets.find((w) => w.id === intent?.wallet) || wallets[0];
+    const scale = wallet.scale ?? 0;
+
+    if (intent?.result) {
+      return [say, node('p', { class: 'open-msg ok', text: '已开通：组织权益已签发。' }),
+        intent.result.id ? node('dl', { class: 'facts' }, node('dt', { text: '报价' }), node('dd', {}, node('code', { text: intent.result.id })),
+          node('dt', { text: '状态' }), node('dd', { text: intent.result.status || 'settled' })) : null,
+        node('div', { class: 'row' }, node('a', { class: 'ghost', href: '#subscriptions' }, '查看我的订阅'),
+          node('button', { type: 'button', on: { click: () => { saveIntent(s.service_ref, null); draw(); } } }, '完成'))];
+    }
+    const picker = node('select', { 'aria-label': '付款钱包', disabled: intent ? true : null },
+      wallets.map((w) => { const o = node('option', { value: w.id, text: `${orgName(w.ownerRef)} · 可用 ${atoms(w.atoms, w.scale ?? 0)} ${w.unit}` }); o.selected = w.id === wallet.id; return o; }));
+    const price = metered ? '按量计费：开通建立订阅，之后按计量接口每小时以 Credits 结算。' : `固定价 ${yuan(s.price.fixed_amount_minor)}（价格版本 v${s.price.version}），含依赖一起冻结，按当期汇率折算 Credits。`;
+
+    if (!intent?.quote) {
+      const reserve = node('button', { type: 'button', class: 'primary', on: { click: async () => {
+        reserve.disabled = true;
+        let i = readIntent(s.service_ref);
+        if (!i) {
+          const key = 'catalog-open-' + crypto.randomUUID();
+          i = { wallet: picker.value, key, expires: new Date(Date.now() + 50 * 60000).toISOString(),
+            scope: await sha256(JSON.stringify({ service: s.service_ref, tenant: ctx.activeTenantRef, wallet: picker.value, key })) };
+          saveIntent(s.service_ref, i);
+        }
+        try {
+          const q = await ledgerRpc('catalog_reserve', { p_account: i.wallet, p_service_ref: s.service_ref, p_scope_hash: i.scope, p_expires: i.expires, p_idempotency_key: i.key });
+          if (!q?.id) throw Object.assign(Error('报价格式无法识别'), { status: 502 });
+          saveIntent(s.service_ref, { ...i, quote: q });
+          draw('价格已冻结，Credits 已预留。确认后结算并开通。', 'ok');
+        } catch (error) {
+          const lost = !error.status || error.status >= 500;
+          if (!lost) saveIntent(s.service_ref, null);
+          draw(explain(error) + (lost ? ' 再点一次会用同一个幂等键，不会重复预留。' : ''), 'warn');
+        }
+      } } }, intent ? '重试预留' : (metered ? '开通（建立订阅）' : '预留 Credits 并冻结价格'));
+      return [say, node('p', { text: price }),
+        node('label', { class: 'org-pick' }, node('span', { text: '付款钱包' }), picker),
+        done ? node('p', { class: 'note', text: '当前组织已订阅这个服务；再次开通会建立一份新的订阅。' }) : null,
+        node('div', { class: 'row' }, reserve, intent ? node('button', { type: 'button', on: { click: () => { saveIntent(s.service_ref, null); draw(); } } }, '放弃') : null),
+        node('p', { class: 'note', text: '第一步只冻结价格并把 Credits 转入预留，不扣款；报价 50 分钟内有效。' })];
+    }
+
+    const q = intent.quote;
+    const confirm = node('button', { type: 'button', class: 'primary', on: { click: async () => {
+      confirm.disabled = true;
+      try {
+        const r = await ledgerRpc('catalog_confirm', { p_quote: q.id });
+        saveIntent(s.service_ref, { ...intent, result: r || { id: q.id } });
+        draw('', '');
+        loadLists();
+      } catch (error) {
+        const lost = !error.status || error.status >= 500;
+        draw(explain(error) + (lost ? ' 确认是幂等的：同一份报价重复确认不会重复扣款。' : ''), 'warn');
+      }
+    } } }, '确认结算并开通');
+    const items = Array.isArray(q.items) ? q.items : [];
+    return [say,
+      node('dl', { class: 'facts' },
+        node('dt', { text: '报价' }), node('dd', {}, node('code', { text: q.id })),
+        q.amount_minor != null ? [node('dt', { text: '冻结价格' }), node('dd', { text: yuan(q.amount_minor) })] : null,
+        q.credits_amount != null ? [node('dt', { text: '预留 Credits' }), node('dd', { text: atoms(q.credits_amount, scale) + ' CREDITS' })] : null,
+        node('dt', { text: '有效至' }), node('dd', { text: when(q.expires_at || intent.expires) }),
+        node('dt', { text: '幂等键' }), node('dd', {}, node('code', { text: intent.key }))),
+      items.length > 1 ? node('div', { class: 'card table-card' }, node('table', {},
+        node('thead', {}, node('tr', {}, ['包含', '关系', '价格'].map((h) => node('th', { text: h })))),
+        node('tbody', {}, items.map((it) => node('tr', {}, node('td', {}, node('code', { text: it.service_ref })), node('td', { text: it.relationship }), node('td', { text: yuan(it.amount_minor ?? it.fixed_amount_minor) }))))) ) : null,
+      node('div', { class: 'row' }, confirm, node('button', { type: 'button', on: { click: () => { saveIntent(s.service_ref, null); draw('已放弃这份报价。预留的 Credits 在报价失效后由平台释放回钱包，可在经营报表核对。'); } } }, '放弃')),
+      node('p', { class: 'note', text: '确认后从预留中扣除 Credits，签发组织获得收入，当前组织获得这个服务的权益。' })];
+  }
+
+  // ---- call reference, generated from the operation registry ----
   function renderApi() {
+    const ops = window.catalogOperations || [];
+    const groups = [...new Set(ops.map((o) => o.group))];
     put(
       node('section', { class: 'card' },
-        node('h2', { text: '接口地址' }), node('pre', { text: RPC + '/<接口名>' }),
-        node('p', { class: 'note', text: '全部为 POST，请求体是 JSON。Authorization 使用 User Hub 签发的 Bearer 会话；当前组织和权限在服务端核实，浏览器传来的组织头不会被采信。' })),
-      node('div', { class: 'card table-card' }, node('table', { class: 'directory' },
-        node('thead', {}, node('tr', {}, ['接口', '说明', '参数', '影响'].map((h) => node('th', { text: h })))),
-        node('tbody', {}, operations.map(([name, what, args, effect]) => node('tr', {},
-          node('td', { 'data-label': '接口' }, node('span', { class: 'chip https', text: 'POST' }), node('code', { text: '/' + name })),
-          node('td', { 'data-label': '说明', text: what }), node('td', { 'data-label': '参数' }, node('code', { text: args })),
-          node('td', { 'data-label': '影响' }, node('span', { class: 'pill ' + (effect === '只读' ? 'ok' : 'warn'), text: effect }))))))),
+        node('h2', { text: '两个入口' }),
+        node('pre', { text: `数据库接口  POST ${RPC}/<接口名>\n管理接口    ${DATA_RW}/<路径>（读取用 ${DATA_RO}）` }),
+        node('p', { class: 'note', text: '请求体都是 JSON，Authorization 使用 User Hub 签发的 Bearer 会话。当前组织和角色在服务端核实，浏览器传来的组织头不会被采信。下表由页面使用的操作登记表生成，「页面入口」列直接打开对应操作。' })),
+      groups.map((g) => [node('h3', { class: 'api-group', text: g }),
+        node('div', { class: 'card table-card' }, node('table', { class: 'directory api' },
+          node('thead', {}, node('tr', {}, ['接口', '说明', '参数', '权限', '影响', '页面入口'].map((h) => node('th', { scope: 'col', text: h })))),
+          node('tbody', {}, ops.filter((o) => o.group === g).map((o) => node('tr', {},
+            node('td', { 'data-label': '接口' }, node('span', { class: 'method ' + o.method.toLowerCase(), text: o.method }), node('code', { text: o.via === 'rpc' ? '/rpc/' + o.name : o.path })),
+            node('td', { 'data-label': '说明', text: o.what }),
+            node('td', { 'data-label': '参数' }, node('code', { text: o.args || '无' })),
+            node('td', { 'data-label': '权限', text: o.role || '已登录' }),
+            node('td', { 'data-label': '影响' }, node('span', { class: 'pill ' + (o.effect === '只读' ? 'ok' : 'warn'), text: o.effect })),
+            node('td', { 'data-label': '页面入口' }, o.ui ? node('a', { href: o.ui, class: 'ui-link' }, o.uiLabel || '打开') : node('small', { text: o.note || '由服务端调用' })))))))]),
       node('div', { class: 'row links' },
-        node('a', { class: 'ghost', href: 'https://bzops.net/api/', target: '_blank', rel: 'noopener' }, '完整接口参考（含请求面板）↗'),
+        node('a', { class: 'ghost', href: 'https://bzops.net/api/', target: '_blank', rel: 'noopener' }, '完整接口参考 ↗'),
         node('a', { class: 'ghost', href: 'https://github.com/biziops/identity-gitops/blob/main/openapi/native-catalog.yaml', target: '_blank', rel: 'noopener' }, 'OpenAPI 契约 ↗')));
   }
 
+  // Shared with console.js, which renders #usage and #publish inside the same shell.
+  window.catalogKit = {
+    node, put, yuan, atoms, when, orgName, explain, facts, gate, closeButton, sheet, activeRole, serviceName, status, lifecycles, modes, kinds,
+    route, render, hero, glyph, services: () => services, book: () => book, reload: load,
+  };
+
   // ---- wiring ----
-  search.addEventListener('input', () => { filter.query = search.value; filter.page = 0; if (route().page === 'services' && !route().ref) renderServices(); });
+  search.addEventListener('input', () => { filter.query = search.value; filter.page = 0; if (route().section === 'directory' && !route().ref) renderServices(); });
   document.addEventListener('keydown', (e) => {
     if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || search.hidden || sheet.open) return;
     const t = e.target; if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
@@ -321,8 +556,11 @@
   orgSelect.addEventListener('change', () => { filter.owner = orgSelect.value; filter.page = 0; render(); });
   window.addEventListener('hashchange', render);
   // books.js re-reads the book every 30 s; redraw the list only the first time so typing is not interrupted.
-  window.addEventListener('catalog-book', (e) => { const first = !book; book = e.detail; if (first) render(); else hero(); });
-  window.addEventListener('catalog-session-change', () => { book = null; services = null; load(); });
+  window.addEventListener('catalog-book', (e) => {
+    const first = !book, org = book?.context?.activeTenantRef; book = e.detail;
+    if (first || org !== book?.context?.activeTenantRef) { if (!first) loadLists(); render(); } else hero();
+  });
+  window.addEventListener('catalog-session-change', () => { book = null; services = subs = orders = null; load(); });
   window.addEventListener('re8ch-theme-change', () => hero());
   // books.js finishes any OAuth return first; wait for it before the first read.
   // User Hub links here with ?signin=hub: the person is signed in there and has consented, so

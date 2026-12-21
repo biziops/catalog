@@ -162,6 +162,25 @@ func TestCORSAllowsCatalogAndUserHubOnly(t *testing.T) {
 	}
 }
 
+// The publishing page replaces a service's interface operations with PUT from catalog.re8ch.com,
+// so the preflight must allow that method.
+func TestCORSPreflightAllowsInterfacePut(t *testing.T) {
+	s := New(Config{AllowedOrigins: []string{"https://catalog.re8ch.com"}}, http.NotFoundHandler())
+	r := httptest.NewRequest(http.MethodOptions, "/catalog/v1/services/re8ch%2Fdemo/interfaces", nil)
+	r.Header.Set("Origin", "https://catalog.re8ch.com")
+	r.Header.Set("Access-Control-Request-Method", http.MethodPut)
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, r)
+	methods := strings.Split(w.Header().Get("Access-Control-Allow-Methods"), ", ")
+	found := false
+	for _, m := range methods {
+		found = found || m == http.MethodPut
+	}
+	if w.Code != http.StatusNoContent || !found {
+		t.Fatalf("PUT preflight rejected: %d %q", w.Code, w.Header().Get("Access-Control-Allow-Methods"))
+	}
+}
+
 func TestFinishQuoteForwardsExplicitOutcome(t *testing.T) {
 	user := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		io.WriteString(w, `{"id":"00000000-0000-4000-8000-000000000001"}`)
