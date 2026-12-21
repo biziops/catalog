@@ -1,0 +1,54 @@
+package catalog
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestRegistryPrepare(t *testing.T) {
+	id := identityBackend(t, "admin")
+	defer id.Close()
+	s := New(Config{IdentityUserURL: id.URL + "/user", IdentityRestURL: id.URL}, http.NotFoundHandler())
+	step := 0
+	s.client.Transport = runtimeTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() != tenantEndpoint {
+			return http.DefaultTransport.RoundTrip(req)
+		}
+		var rpc struct {
+			Params struct {
+				Name      string
+				Arguments map[string]any
+			}
+		}
+		if err := json.NewDecoder(req.Body).Decode(&rpc); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"service_instance_list", "service_instance_plan", "service_instance_create", "service_instance_list"}
+		if step >= len(want) || rpc.Params.Name != want[step] {
+			t.Fatal(rpc.Params.Name, step)
+		}
+		out := []string{`{"tenantRef":"current","instances":[]}`, `{"decision":"preview","tenantRef":"current","resourceRef":"service://current/current-build","requestHash":"sha256:` + strings.Repeat("a", 64) + `"}`, `{"status":"pending"}`, `{"tenantRef":"current","instances":[{"metadata":{"generation":1},"spec":{"tenantRef":"current","plan":"build-push","serviceClass":"registry.harbor.v1","lifecycle":"Requested"},"status":{"phase":"Ready","observedGeneration":1,"access":{"credentialVerified":true,"token":"private"}}}]}`}[step]
+		if step == 2 && rpc.Params.Arguments["idempotency_key"] != "catalog-"+strings.Repeat("a", 64) {
+			t.Fatal("bad plan key")
+		}
+		step++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":1,"jsonrpc":"2.0","result":{"structuredContent":` + out + `}}`))}, nil
+	})
+	for _, code := range []int{202, 200} {
+		req := httptest.NewRequest("POST", "/catalog/v1/runtime/registry", strings.NewReader(`{"serviceRef":"current/demo/api"}`))
+		req.Header.Set("Authorization", "Bearer caller")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, req)
+		if w.Code != code || strings.Contains(w.Body.String(), "private") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if step != 4 {
+		t.Fatal(step)
+	}
+}
