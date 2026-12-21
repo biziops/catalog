@@ -1,12 +1,15 @@
 package catalog
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var buildIDPattern = regexp.MustCompile("^op_[a-f0-9]{32}$")
@@ -16,6 +19,7 @@ var buildPath = regexp.MustCompile("^[a-zA-Z0-9_.-]+(/[a-zA-Z0-9_.-]+)*$")
 
 func (s *Server) buildRoutes() []route {
 	return []route{
+		{"POST", "/catalog/v1/builds/authorize", "authorizeInlineBuild", s.build},
 		{"POST", "/catalog/v1/builds", "createBuild", s.build},
 		{"GET", "/catalog/v1/builds/{buildId}", "getBuild", s.build},
 	}
@@ -87,20 +91,27 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	repo := parts[1] + "/" + parts[2]
-	args := map[string]any{"action": "get", "operation_id": id}
+	var data map[string]any
+	var err *apiError
 	if files != nil {
-		snapshot, _ := json.Marshal([]any{ref, files, credential})
-		tag := fmt.Sprintf("src-%x", sha256.Sum256(snapshot))
-		args = map[string]any{"action": "start", "apply": true, "files": files, "repository": repo, "tag": tag, "idempotency_key": tag}
-		if credential != "" {
-			if !regexp.MustCompile("^credential://harbor/" + regexp.QuoteMeta(parts[0]) + "/[a-f0-9]{32}$").MatchString(credential) {
-				reply(w, invalid("invalid Harbor credential reference"))
+		if r.URL.Path == "/catalog/v1/builds/authorize" {
+			payload, e := s.authorizeInline(r, parts[0], ref, repo, files, credential)
+			if e != nil {
+				reply(w, e)
 				return
 			}
-			args["credential_ref"] = credential
+			w.Header().Set("Cache-Control", "no-store")
+			write(w, 200, payload)
+			return
 		}
+		input := workloadObject{"serviceRef": ref, "files": files}
+		if credential != "" {
+			input["credentialRef"] = credential
+		}
+		data, err = s.submitInline(r, input)
+	} else {
+		data, err = s.tenantTool(r, ctx.ActiveTenantRef, "runtime_image_build", workloadObject{"action": "get", "operation_id": id})
 	}
-	data, err := s.tenantTool(r, ctx.ActiveTenantRef, "runtime_image_build", args)
 	if err != nil {
 		reply(w, err)
 		return
@@ -135,4 +146,77 @@ func buildResponse(data map[string]any, ref, repo, id string) (map[string]any, *
 		return nil, fail(502, "invalid build state")
 	}
 	return out, nil
+}
+
+const workerURL = "http://harbor-supply-chain.tenant-infrastructure.svc/v1/catalog/builds"
+
+func (s *Server) submitInline(r *http.Request, input workloadObject) (workloadObject, *apiError) {
+	raw, _ := json.Marshal(input)
+	if len(raw) > 131072 {
+		return nil, invalid("encoded source too large")
+	}
+	req, err := http.NewRequestWithContext(r.Context(), "POST", workerURL, bytes.NewReader(raw))
+	if err != nil {
+		return nil, fail(503, "worker unavailable")
+	}
+	req.Header.Set("Authorization", r.Header.Get("Authorization"))
+	req.Header.Set("Content-Type", "application/json")
+	client := *s.client
+	client.Timeout = 90 * time.Second
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fail(502, "build submission unconfirmed")
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case 202:
+	case 401, 403, 409, 422, 429:
+		return nil, fail(resp.StatusCode, "build request rejected")
+	default:
+		return nil, fail(502, "unexpected build worker response")
+	}
+	var data workloadObject
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&data) != nil {
+		return nil, fail(502, "invalid build receipt")
+	}
+	return data, nil
+}
+
+// The worker reauthorizes the original caller and uses only this canonical payload.
+func (s *Server) authorizeInline(r *http.Request, tenant, ref, repo string, files map[string]string, requested string) (workloadObject, *apiError) {
+	result, e := s.tenantTool(r, tenant, "service_instance_list", workloadObject{})
+	if e != nil {
+		return nil, e
+	}
+	if result["tenantRef"] != tenant {
+		return nil, fail(403, "registry owner mismatch")
+	}
+	items, _ := result["instances"].([]any)
+	project, robot := "", ""
+	pattern := regexp.MustCompile("^credential://harbor/" + regexp.QuoteMeta(tenant) + "/[a-f0-9]{32}$")
+	for _, raw := range items {
+		item, _ := raw.(workloadObject)
+		spec, _ := item["spec"].(workloadObject)
+		params, _ := spec["parameters"].(workloadObject)
+		meta, _ := item["metadata"].(workloadObject)
+		status, _ := item["status"].(workloadObject)
+		access, _ := status["access"].(workloadObject)
+		gen, _ := meta["generation"].(float64)
+		p, _ := access["project"].(string)
+		c, _ := access["robotCredentialRef"].(string)
+		if spec["tenantRef"] != tenant || spec["serviceClass"] != "registry.harbor.v1" || spec["plan"] != "build-push" || spec["lifecycle"] != "Requested" || params["project"] != p || !projectSegment.MatchString(p) || meta["deletionTimestamp"] != nil || gen <= 0 || status["observedGeneration"] != gen || status["phase"] != "Ready" || access["credentialVerified"] != true || !pattern.MatchString(c) || requested != "" && requested != c {
+			continue
+		}
+		if robot != "" {
+			return nil, fail(409, "select a unique registry credential")
+		}
+		project, robot = p, c
+	}
+	if robot == "" {
+		return nil, fail(409, "verified push registry required")
+	}
+	snapshot, _ := json.Marshal([]any{ref, files, robot})
+	tag := fmt.Sprintf("src-%x", sha256.Sum256(snapshot))
+	return workloadObject{"tenant": tenant, "project": project, "target": project + "/" + repo + ":" + tag, "context": "inline", "dockerfile": "Dockerfile", "platforms": []string{"linux/amd64"}, "buildArgs": workloadObject{}, "credentialRef": robot, "attestations": workloadObject{"sbom": true, "provenance": "mode=max"}, "sign": true, "scan": true, "idempotencyKey": tag, "files": files}, nil
 }

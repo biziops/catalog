@@ -18,6 +18,20 @@ func TestTenantToolThroughCatalog(t *testing.T) {
 	s := New(Config{IdentityUserURL: id.URL + "/user", IdentityRestURL: id.URL}, http.NotFoundHandler())
 	calls := 0
 	s.client.Transport = runtimeTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == workerURL {
+			if req.Header.Get("Authorization") != "Bearer caller" {
+				t.Fatal("missing caller")
+			}
+			callback := httptest.NewRequest("POST", "/catalog/v1/builds/authorize", req.Body)
+			callback.Header = req.Header.Clone()
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, callback)
+			var payload workloadObject
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &payload) != nil || payload["context"] != "inline" || payload["sign"] != true || payload["scan"] != true || !strings.HasPrefix(payload["target"].(string), "current/demo/api:src-") {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			return &http.Response{StatusCode: 202, Body: io.NopCloser(strings.NewReader(`{"operationId":"op_0123456789abcdef0123456789abcdef","target":"current/demo/api:tag","state":"Pending","token":"private"}`))}, nil
+		}
 		if req.URL.String() != tenantEndpoint {
 			return http.DefaultTransport.RoundTrip(req)
 		}
@@ -37,11 +51,8 @@ func TestTenantToolThroughCatalog(t *testing.T) {
 		out := `{"tenantRef":"current","nativeAccess":true,"readyNamespaces":["current-default"],"capabilities":[{"id":"workload","canWrite":true}]}`
 		switch rpc.Params.Name {
 		case "tenant_self_service_capabilities":
-		case "runtime_image_build":
-			if rpc.Params.Arguments["repository"] != "demo/api" || rpc.Params.Arguments["apply"] != true {
-				t.Fatal("missing build request")
-			}
-			out = `{"operationId":"op_0123456789abcdef0123456789abcdef","target":"current/demo/api:tag","state":"Pending","token":"private"}`
+		case "service_instance_list":
+			out = `{"tenantRef":"current","instances":[{"metadata":{"generation":1},"spec":{"tenantRef":"current","serviceClass":"registry.harbor.v1","plan":"build-push","lifecycle":"Requested","parameters":{"project":"current"}},"status":{"phase":"Ready","observedGeneration":1,"access":{"project":"current","credentialVerified":true,"robotCredentialRef":"credential://harbor/current/1234567890abcdef1234567890abcdef"}}}]}`
 		default:
 			t.Fatal("unexpected tool")
 		}
