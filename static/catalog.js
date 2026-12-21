@@ -15,7 +15,7 @@
   const PAGE = 6;
   const pages = {
     services: ['服务目录', 'Services'], usage: ['用量与配额', 'Usage'], publish: ['发布管理', 'Publishing'], api: ['调用接口', 'API'],
-    statements: ['经营报表', 'Statements'], book: ['个人账本', 'Personal book'], bifurcate: ['Bifurcate 资源配置', 'Bifurcate'],
+    ledger: ['账本', 'Ledger'], bifurcate: ['Bifurcate 资源配置', 'Bifurcate'],
   };
   const kinds = { platform: '平台服务', software: '软件服务' };
   const modes = { fixed: '固定价', metered: '按量', fixed_and_metered: '固定价＋按量' };
@@ -61,10 +61,8 @@
     const [head, ...rest] = h.split('/');
     if (head === 'usage' || head === 'publish') return { page: head, section: rest[0] || '', id: rest.slice(1).join('/') };
     if (h === 'api') return { page: 'api' };
-    if (h === 'book') return { page: 'book' };
     if (h.startsWith('bifurcate')) return { page: 'bifurcate' };
-    if (h === 'statements') return { page: 'statements' };
-    return { page: 'other' };
+    return { page: 'ledger' }; // #ledger/... (ledger.js); #book and #statements redirect there
   };
   const mine = () => ['services', 'api', 'usage', 'publish'].includes(route().page);
   const node = (tag, attrs = {}, ...kids) => {
@@ -141,7 +139,7 @@
     return window.catalogPages?.[r.page]?.sections?.(r) || [];
   }
   function hero() {
-    const r = route(), [zh] = pages[r.page] || pages.statements;
+    const r = route(), [zh] = pages[r.page] || pages.ledger;
     $id('crumb-page').textContent = zh;
     $id('hero-title').textContent = zh;
     document.title = zh + ' · RE8CH Catalog';
@@ -155,8 +153,7 @@
       usage: '当前组织消费的用量、Bifurcate 配额的预算与对账，以及本组织发布的计量模型。',
       publish: '登记服务、发布价格版本、声明依赖与接口操作，健康校验通过后上架；以及本组织的收入和外援资源。',
       api: 'Catalog 的全部操作：数据库接口经 Identity PostgREST 暴露，管理接口经 Catalog BFF；都用 User Hub 签发的会话调用。',
-      statements: '按组织查看公开服务的收入、退款、平台费和分摊后的损益。',
-      book: '个人 Credit 账户的每一笔流水，可用与预留分开记。',
+      ledger: '按 GnuCash 的方式记账：科目、登记簿、交易分录和期间报表。个人与当前组织各一本，同一笔用量在消费方和提供方各按自己的视角入账。',
       bifurcate: '用当前组织的钱包配置公开模型和计量预算。',
     };
     $id('hero-sub').textContent = lines[r.page] || '';
@@ -178,7 +175,9 @@
       if (!want.includes(filter.owner)) filter.owner = 'all';
       orgSelect.value = filter.owner;
     }
-    // Second-level sections of the page; the navigator carries the page level.
+    // Section buttons only where a page has sections; the navigator carries the page level.
+    // ledger.js draws the book's own sections.
+    if (r.page === 'ledger') return markNavigator(r.page);
     views.replaceChildren();
     if (signedIn) for (const s of sectionsFor(r)) {
       views.append(node('a', { href: s.href, role: 'tab', 'aria-selected': String(!!s.on), class: 'view-tab' }, s.label, s.count != null ? node('span', { text: String(s.count) }) : null));
@@ -192,7 +191,7 @@
     if (!nav) return;
     try {
       const links = JSON.parse(nav.getAttribute('links')); let changed = false;
-      const here = '#' + (page === 'bifurcate' ? 'statements' : page);
+      const here = '#' + (page === 'bifurcate' ? 'ledger' : page);
       for (const link of links) { const on = link.href === here; if (Boolean(link.current) !== on) { link.current = on; changed = true; } }
       if (changed) nav.setAttribute('links', JSON.stringify(links));
     } catch { /* the navigator keeps its own links */ }
@@ -228,7 +227,7 @@
   function render() {
     hero();
     const r = route();
-    if (!mine()) { if (sheet.open) sheet.close(); return; }
+    if (!mine()) { if (sheet.open && sheet.dataset.owner !== 'ledger') sheet.close(); return; }
     if (r.page === 'api') { if (sheet.open) sheet.close(); return renderApi(); }
     if (r.page === 'usage' || r.page === 'publish') {
       if (!token()) { if (sheet.open) sheet.close(); return signedOut(r.page); }
@@ -360,6 +359,7 @@
         node('p', { text: '服务编号 ' + ref + ' 不在你可见的目录里。它可能已下架，或你当前的组织没有权限。' }));
     } else if (sheet.dataset.ref !== ref || !sheet.open) sheet.replaceChildren(...detail(s).flat(Infinity).filter(Boolean));
     sheet.dataset.ref = ref;
+    delete sheet.dataset.owner;
     if (!sheet.open) { sheet.showModal(); sheet.scrollTop = 0; }
   }
   const closeButton = () => node('button', { type: 'button', class: 'close', 'aria-label': '关闭', on: { click: () => sheet.close() } }, '✕');
@@ -412,7 +412,7 @@
         node('p', { class: 'muted', text: book ? '该服务在你的组织中还没有结算记录。' : '正在读取账本…' }),
       node('div', { class: 'row links' },
         node('a', { class: 'ghost', href: HUB + '#billing', target: 're8ch-user-hub', rel: 'opener' }, '在 User Hub 查看余额与账单 ↗'),
-        s.can_manage ? node('a', { class: 'ghost', href: '#statements' }, '查看经营报表') : null,
+        s.can_manage ? node('a', { class: 'ghost', href: '#ledger/org/reports/service' }, '查看经营报表') : null,
         node('a', { class: 'ghost', href: '#api' }, '全部调用接口')),
     ];
   }
