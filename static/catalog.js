@@ -11,8 +11,8 @@
   const HUB = 'https://auth.re8ch.com/';
   const PAGE = 6;
   const pages = {
-    services: ['服务目录', 'Services'], api: ['调用接口', 'API'], statements: ['经营报表', 'Statements'],
-    book: ['个人账本', 'Personal book'], bifurcate: ['Bifurcate 资源配置', 'Bifurcate'],
+    services: ['服务目录', 'Services'], api: ['调用接口', 'API'], ledger: ['账本', 'Ledger'],
+    bifurcate: ['Bifurcate 资源配置', 'Bifurcate'],
   };
   const kinds = { platform: '平台服务', software: '软件服务' };
   const modes = { fixed: '固定价', metered: '按量', fixed_and_metered: '固定价＋按量' };
@@ -35,9 +35,8 @@
     if (!h || h === 'services') return { page: 'services' };
     if (h.startsWith('services/')) return { page: 'services', ref: h.slice(9) };
     if (h === 'api') return { page: 'api' };
-    if (h === 'book') return { page: 'book' };
     if (h.startsWith('bifurcate')) return { page: 'bifurcate' };
-    return { page: 'statements' };
+    return { page: 'ledger' }; // #ledger/... (ledger.js); #book and #statements redirect there
   };
   const mine = () => ['services', 'api'].includes(route().page);
   const node = (tag, attrs = {}, ...kids) => {
@@ -90,8 +89,7 @@
         : services ? `${services.length} 个可见服务 · 来自 ${new Set(services.map((s) => s.owner_tenant_ref)).size} 个签发组织` + (active ? ` · 当前活动组织 ${active}` : '')
           : '正在读取服务目录…',
       api: 'Catalog 原生接口经 Identity PostgREST 暴露，使用 User Hub 签发的会话调用。',
-      statements: '按组织查看公开服务的收入、退款、平台费和分摊后的损益。',
-      book: '个人 Credit 账户的每一笔流水，可用与预留分开记。',
+      ledger: '按 GnuCash 的方式记账：科目、登记簿、交易分录和期间报表。个人与当前组织各一本，同一笔用量在消费方和提供方各按自己的视角入账。',
       bifurcate: '用当前组织的钱包配置公开模型和计量预算。',
     };
     $id('hero-sub').textContent = subs[r.page];
@@ -113,6 +111,8 @@
       orgSelect.value = filter.owner;
     }
     // Section buttons only where a page has sections; the navigator carries the page level.
+    // ledger.js draws the book's own sections.
+    if (r.page === 'ledger') return markNavigator(r.page);
     views.replaceChildren();
     if (r.page === 'services' && signedIn && new Set((services || []).map((s) => s.service_kind)).size > 1) {
       const seen = visible(), counts = { all: seen.length }, present = new Set(services.map((s) => s.service_kind));
@@ -132,7 +132,7 @@
     if (!nav) return;
     try {
       const links = JSON.parse(nav.getAttribute('links')); let changed = false;
-      const here = '#' + (page === 'bifurcate' ? 'statements' : page);
+      const here = '#' + (page === 'bifurcate' ? 'ledger' : page);
       for (const link of links) { const on = link.href === here; if (Boolean(link.current) !== on) { link.current = on; changed = true; } }
       if (changed) nav.setAttribute('links', JSON.stringify(links));
     } catch { /* the navigator keeps its own links */ }
@@ -157,7 +157,7 @@
   function render() {
     hero();
     const r = route();
-    if (!mine()) { if (sheet.open) sheet.close(); return; }
+    if (!mine()) { if (sheet.open && sheet.dataset.owner !== 'ledger') sheet.close(); return; }
     if (r.page === 'api') { if (sheet.open) sheet.close(); return renderApi(); }
     renderServices();
     if (r.ref && services) openDetail(r.ref); else if (sheet.open) sheet.close();
@@ -214,6 +214,7 @@
       sheet.replaceChildren(node('header', {}, node('h2', { id: 'sheet-title', text: '找不到这个服务' }), closeButton()),
         node('p', { text: '服务编号 ' + ref + ' 不在你可见的目录里。它可能已下架，或你当前的组织没有权限。' }));
     } else sheet.replaceChildren(...detail(s).flat(Infinity).filter(Boolean));
+    delete sheet.dataset.owner;
     if (!sheet.open) sheet.showModal();
     sheet.scrollTop = 0;
   }
@@ -264,7 +265,7 @@
         : node('p', { text: '按量服务无需预订：使用时由平台按上面的计量接口记录用量，每小时以 Credits 结算，明细在 User Hub 的账单里。' }),
       node('div', { class: 'row links' },
         node('a', { class: 'ghost', href: HUB + '#billing', target: 're8ch-user-hub', rel: 'opener' }, '在 User Hub 查看余额与账单 ↗'),
-        s.can_manage ? node('a', { class: 'ghost', href: '#statements' }, '查看经营报表') : null,
+        s.can_manage ? node('a', { class: 'ghost', href: '#ledger/org/reports/service' }, '查看经营报表') : null,
         node('a', { class: 'ghost', href: '#api' }, '全部调用接口')),
     ];
   }

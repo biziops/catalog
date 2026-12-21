@@ -1,0 +1,63 @@
+/* Book area (#ledger): GnuCash-style account tree, register and reports inside the Catalog
+   glass shell. Tokens come from catalog.css and follow the navigator's light/dark theme. */
+.ledger-bar{flex-wrap:wrap;gap:10px}
+.segmented{display:inline-flex;padding:3px;gap:2px;border:1px solid var(--c-line-strong);border-radius:10px;background:var(--glass-strong)}
+.books .segmented button{border:0;background:none;padding:0 12px;height:28px;border-radius:7px;color:var(--c-muted);max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.books .segmented button[aria-pressed=true]{background:var(--c-ink);color:var(--c-bg);font-weight:500}
+.period{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.period span{color:var(--c-muted);font-size:var(--fs-caption)}
+.books .period select,.books .period input,.books .ledger-bar>button,.books .filters :is(input,select,button),.books .register-head button,.books main#screen .row button{height:34px;padding:0 12px}
+.books .period input[type=date]{width:148px}
+.filters{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+.filters input[type=search]{flex:1 1 240px;min-width:0}
+.books .note.fallback{padding:10px 14px;border-radius:10px;background:var(--c-warn-bg);color:var(--c-warn);margin:0 0 14px}
+
+/* Tables: GnuCash Web density, numbers right-aligned in tabular figures. */
+table.ledger td,table.ledger th{padding:10px 14px;text-align:left;white-space:nowrap}
+table.ledger .num{text-align:right;font-variant-numeric:tabular-nums}
+table.ledger td.strong{font-weight:600}
+table.ledger tbody tr.link{cursor:pointer}
+table.ledger tbody tr.link:focus-visible{outline:2px solid var(--c-accent);outline-offset:-2px}
+table.ledger td code{display:inline;margin:0 0 0 8px}
+table.ledger td small{display:block;color:var(--c-muted);font-weight:400;font-size:var(--fs-caption);letter-spacing:0}
+table.ledger td b{font-weight:500}
+table.ledger .tree{padding-left:calc(8px + var(--depth,0)*20px)}
+table.ledger .fold{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;margin-right:4px;border:0;background:none;color:var(--c-muted);font-size:12px;vertical-align:middle}
+table.ledger tr.placeholder b,table.ledger tr.section b{font-weight:600}
+table.ledger tr.placeholder td{color:var(--c-ink)}
+table.ledger tr.subtotal td{border-top:1px solid var(--c-line-strong);font-weight:500}
+table.ledger tr.total td,table.ledger tfoot td{border-top:2px solid var(--c-ink);font-weight:600;background:var(--c-surface-2)}
+table.ledger tr.section td{background:var(--c-surface-2)}
+table.ledger tr.outside td{color:var(--c-muted)}
+table.register td.desc{white-space:normal;min-width:220px;max-width:420px}
+table.register td:first-child{color:var(--c-muted);font-variant-numeric:tabular-nums}
+table.ledger .pill{white-space:nowrap}
+.books .pill.ok{background:var(--c-ok-bg);color:var(--c-ok)}
+
+.register-head{display:flex;align-items:flex-end;gap:24px;margin:4px 0 14px;flex-wrap:wrap}
+.register-head>div{flex:1 1 200px;min-width:0}
+.register-head h2{margin:2px 0 0}
+.register-head dl{display:grid;grid-auto-flow:column;grid-template-rows:auto auto;gap:0 24px;margin:0}
+.register-head dt{font-size:var(--fs-caption);color:var(--c-muted)}
+.register-head dd{margin:0;font-size:var(--fs-lead);font-weight:600;font-variant-numeric:tabular-nums}
+
+.books main#screen .tabs{margin:14px 0}
+.books .tabs button{height:32px;padding:0 12px;border-radius:8px}
+.books .tabs button[aria-selected=true]{background:var(--c-ink);color:var(--c-bg);border-color:var(--c-ink)}
+.checks{margin:0 0 12px}
+
+.sheet table.ledger td,.sheet table.ledger th{padding:8px 10px}
+.sheet .facts{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:14px 0}
+.sheet .facts dt{color:var(--c-muted)}.sheet .facts dd{margin:0;overflow-wrap:anywhere}
+.sheet .note.fallback{margin-top:14px}
+
+@media(max-width:760px){
+  .ledger-bar .grow{display:none}
+  .segmented{flex:1 1 100%}.books .segmented button{flex:1}
+  .period{flex:1 1 100%}.books .period input[type=date]{flex:1;width:auto}
+  table.ledger td,table.ledger th{padding:9px 10px}
+  table.ledger.register th:nth-child(2),table.ledger.register td:nth-child(2){display:none}
+  table.register td:first-child{white-space:normal;min-width:84px}
+  table.register td.desc{min-width:150px}
+  .register-head dl{grid-auto-flow:row;grid-template-columns:auto auto;grid-template-rows:none}
+}

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="description" content="RE8CH Catalog · 组织在 Catalog 上登记的服务、交付端点、计量接口与价格，以及个人账本。">
+<meta name="description" content="RE8CH Catalog · 组织在 Catalog 上登记的服务、交付端点、计量接口与价格，以及个人和组织的账本。">
 <meta name="color-scheme" content="light dark">
 <meta name="darkreader-lock">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -18,10 +18,11 @@
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/books.css?v=36">
 <link rel="stylesheet" href="/catalog.css?v=4">
+<link rel="stylesheet" href="/ledger.css?v=1">
 </head>
 <body class="books">
 <div id="workspace">
-<re8ch-navigator link-layout="tabs" product="biziops" brand="RE8CH Catalog" home-href="https://re8ch.com/" glass-opacity="0.4" locale="zh-CN" language-mode="available" language-options='["zh-CN","en"]' links='[{"href":"#services","label":{"zh-CN":"服务目录","en":"Services","en-US":"Services"}},{"href":"#api","label":{"zh-CN":"调用接口","en":"API","en-US":"API"}},{"href":"#statements","label":{"zh-CN":"经营报表","en":"Statements","en-US":"Statements"}},{"href":"#book","label":{"zh-CN":"个人账本","en":"Personal book","en-US":"Personal book"}}]'></re8ch-navigator>
+<re8ch-navigator link-layout="tabs" product="biziops" brand="RE8CH Catalog" home-href="https://re8ch.com/" glass-opacity="0.4" locale="zh-CN" language-mode="available" language-options='["zh-CN","en"]' links='[{"href":"#services","label":{"zh-CN":"服务目录","en":"Services","en-US":"Services"}},{"href":"#api","label":{"zh-CN":"调用接口","en":"API","en-US":"API"}},{"href":"#ledger","label":{"zh-CN":"账本","en":"Ledger","en-US":"Ledger"}}]'></re8ch-navigator>
 <section class="hero wrap glass" id="hero" aria-labelledby="hero-title">
 <div class="hero-text">
 <nav class="crumbs" aria-label="位置"><a href="https://auth.re8ch.com/#home" id="crumb-hub">User Hub</a><i>/</i><span>Catalog</span><i>/</i><span id="crumb-page" aria-current="page">服务目录</span></nav>
@@ -42,9 +43,10 @@
 <a href="/" id="back" hidden>← 服务目录</a>
 <main class="hive-stage" id="hive" aria-label="RE8CH Catalog"></main>
 <p class="hive-trail" id="trail" aria-live="polite"></p>
-<script src="/app.js?v=34" defer></script>
-<script src="/bifurcate.js?v=2" defer></script>
-<script src="/books.js?v=37" defer></script>
-<script src="/catalog.js?v=4" defer></script>
+<script src="/app.js?v=35" defer></script>
+<script src="/bifurcate.js?v=3" defer></script>
+<script src="/books.js?v=38" defer></script>
+<script src="/ledger.js?v=1" defer></script>
+<script src="/catalog.js?v=5" defer></script>
 </body>
 </html>
