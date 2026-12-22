@@ -86,3 +86,34 @@ func TestManagedWorkloadRevision(t *testing.T) {
 		t.Fatal("unexpected image drift accepted")
 	}
 }
+
+func TestScalePreservesHistory(t *testing.T) {
+	ref := "acme/search/api"
+	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080}
+	prev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081}
+	obj := workloadManifest("Deployment", "acme-default", ref, "catalog-demo", rev, nil, prev)
+	for _, target := range []int{0, 1} {
+		raw, _ := json.Marshal(obj)
+		var live workloadLive
+		if err := json.Unmarshal(raw, &live); err != nil {
+			t.Fatal(err)
+		}
+		live.Metadata.ResourceVersion = "123"
+		if noop, e := scaleManifest(&live, ref, rev, target != 0); noop != nil || e != nil {
+			t.Fatal("retry not idempotent")
+		}
+		next, e := scaleManifest(&live, ref, rev, target == 0)
+		if e != nil || next["spec"].(workloadObject)["replicas"] != target {
+			t.Fatal("scale failed")
+		}
+		meta := next["metadata"].(workloadObject)
+		if meta["resourceVersion"] != "123" || meta["annotations"].(workloadObject)[workloadPrevious] != live.Metadata.Annotations[workloadPrevious] {
+			t.Fatal("lost version or history")
+		}
+		*live.Spec.Replicas = 2
+		if _, e := scaleManifest(&live, ref, rev, true); e == nil {
+			t.Fatal("scaled drifted deployment")
+		}
+		obj = next
+	}
+}
