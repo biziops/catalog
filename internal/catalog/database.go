@@ -16,6 +16,14 @@ func databaseInstance(ref string) string {
 }
 
 func (s *Server) database(w http.ResponseWriter, r *http.Request) {
+	s.serviceDatabase(w, r, false)
+}
+
+func (s *Server) databaseQuery(w http.ResponseWriter, r *http.Request) {
+	s.serviceDatabase(w, r, true)
+}
+
+func (s *Server) serviceDatabase(w http.ResponseWriter, r *http.Request, execute bool) {
 	ctx, ok := s.authorize(w, r)
 	if !ok {
 		return
@@ -26,8 +34,19 @@ func (s *Server) database(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ref, _, a := obj.str("serviceRef", true, false, checkServiceRef)
-	size, b := obj.integer("storageGiB", false, 1, 1024)
-	if first(a, b, obj.done()) != nil || size == nil {
+	var query string
+	var size *int64
+	var b *apiError
+	if execute {
+		query, _, b = obj.str("query", true, false, nil)
+		if first(a, b, obj.done()) != nil || strings.TrimSpace(query) == "" || len(query) > 16384 || strings.ContainsRune(query, 0) {
+			reply(w, invalid("serviceRef and query of up to 16384 bytes required"))
+			return
+		}
+	} else {
+		size, b = obj.integer("storageGiB", false, 1, 1024)
+	}
+	if !execute && (first(a, b, obj.done()) != nil || size == nil) {
 		reply(w, invalid("serviceRef and storageGiB required"))
 		return
 	}
@@ -38,6 +57,23 @@ func (s *Server) database(w http.ResponseWriter, r *http.Request) {
 	}
 	if e := s.registeredOwner(r, ctx, owner, ref); e != nil {
 		reply(w, e)
+		return
+	}
+	if execute {
+		data, e := s.tenantTool(r, owner, ref, "service_database_query", workloadObject{"query": query})
+		if e != nil {
+			reply(w, e)
+			return
+		}
+		cols, okCols := data["columns"].([]any)
+		rows, okRows := data["rows"].([]any)
+		count, okCount := data["rowCount"].(float64)
+		truncated, okFlag := data["truncated"].(bool)
+		if !okCols || !okRows || !okCount || !okFlag {
+			reply(w, fail(502, "unconfirmed database response"))
+			return
+		}
+		write(w, 200, workloadObject{"columns": cols, "rows": rows, "rowCount": count, "truncated": truncated})
 		return
 	}
 	name := databaseInstance(ref)

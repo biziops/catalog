@@ -29,6 +29,7 @@ func (s *Server) routes() []route {
 		{"GET", "/catalog/v1/context", "getContext", s.context},
 		{"GET", "/catalog/v1/services", "listServices", s.services},
 		{"POST", "/catalog/v1/runtime/database", "ensureServiceDatabase", s.database},
+		{"POST", "/catalog/v1/runtime/database/query", "queryServiceDatabase", s.databaseQuery},
 		{"POST", "/catalog/v1/services", "registerService", s.registerService},
 		{"PATCH", "/catalog/v1/services/{serviceRef}", "updateService", s.updateService},
 		{"POST", "/catalog/v1/services/{serviceRef}/prices", "publishServicePrice", s.publishPrice},

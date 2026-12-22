@@ -33,6 +33,13 @@ func TestDatabaseProvision(t *testing.T) {
 		if err := json.NewDecoder(req.Body).Decode(&rpc); err != nil {
 			t.Fatal(err)
 		}
+		if rpc.Params.Name == "service_database_query" && step == 4 {
+			if len(rpc.Params.Arguments) != 1 || rpc.Params.Arguments["query"] != "select 1" {
+				t.Fatal("unexpected SQL arguments")
+			}
+			step++
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":1,"jsonrpc":"2.0","result":{"structuredContent":{"columns":["n"],"rows":[[1]],"rowCount":1,"truncated":false,"private":"hidden"}}}`))}, nil
+		}
 		want := []string{"service_instance_list", "service_instance_plan", "service_instance_create", "service_instance_list"}
 		if step >= len(want) || rpc.Params.Name != want[step] {
 			t.Fatal(rpc.Params.Name, step)
@@ -55,7 +62,23 @@ func TestDatabaseProvision(t *testing.T) {
 			t.Fatal(w.Code, w.Body.String())
 		}
 	}
-	if step != 4 {
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{"serviceRef":"current/demo/api","query":"select 1","role":"admin"}`, 400},
+		{`{"serviceRef":"current/demo/api","query":"select 1"}`, 200},
+	} {
+		req := httptest.NewRequest("POST", "/catalog/v1/runtime/database/query", strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer caller")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.databaseQuery(w, req)
+		if w.Code != tc.code || strings.Contains(w.Body.String(), "private") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	if step != 5 {
 		t.Fatal(step)
 	}
 }
