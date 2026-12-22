@@ -154,8 +154,22 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		}
 		var ns string
 		var ttl int64
-		var public bool
 		scale := action == "pause" || action == "resume"
+		var public, probe, diagnostics bool
+		if action == "status" {
+			if runtime != "managed" {
+				diagnostics, _, err = obj.boolean("diagnostics", false)
+				if err != nil {
+					reply(w, err)
+					return
+				}
+			}
+			probe, _, err = obj.boolean("probePublic", false)
+			if err != nil {
+				reply(w, err)
+				return
+			}
+		}
 		if runtime == "managed" {
 			if scale || action == "expose" || action == "unexpose" {
 				reply(w, invalid("native namespace required"))
@@ -237,7 +251,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		}
 		name := fmt.Sprintf("catalog-%x", sha256.Sum256([]byte(ref)))[:32]
 		if runtime == "managed" {
-			s.managedWorkload(w, r, action, owner, ref, name, expected, revision, ttl, public)
+			s.managedWorkload(w, r, action, owner, ref, name, expected, revision, ttl, public, probe)
 			return
 		}
 		dep, e := s.workloadRead(r, owner, ns, ref, name, "deployment")
@@ -291,7 +305,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		if action == "status" || action == "expose" {
 			status := dep.Status
 			response["paused"] = paused && dep.Metadata.Generation > 0 && status.ObservedGeneration == dep.Metadata.Generation && status.Replicas == 0 && status.AvailableReplicas == 0 && status.UpdatedReplicas == 0
-			response["ready"] = svc != nil && status.ObservedGeneration == dep.Metadata.Generation && status.UpdatedReplicas == 1 && status.AvailableReplicas == 1 && status.Replicas == 1
+			response["ready"] = !paused && svc != nil && dep.Metadata.Generation > 0 && status.ObservedGeneration == dep.Metadata.Generation && status.UpdatedReplicas == 1 && status.AvailableReplicas == 1 && status.Replicas == 1
 			if action == "expose" {
 				if paused || dep.Metadata.Generation <= 0 || response["ready"] != true || !exposableService(svc, name) {
 					reply(w, fail(409, "service rollout or binding not ready"))
@@ -308,6 +322,17 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			if action == "status" && exposableService(svc, name) {
 				if endpoint := s.observedEndpoint(r, owner, ref, ns, name); endpoint != "" {
 					response["endpoint"] = endpoint
+				}
+			}
+			if probe {
+				addProbe(r, response, owner, name)
+			}
+			if diagnostics {
+				data, e := s.tenantTool(r, owner, ref, "tenant_workload_diagnostics", workloadObject{"namespace": ns, "name": name})
+				if e != nil || data["serviceRef"] != ref || data["namespace"] != ns {
+					response["diagnostics"] = workloadObject{"state": "unavailable"}
+				} else {
+					response["diagnostics"] = data
 				}
 			}
 			response["revision"] = current
@@ -414,7 +439,7 @@ func managedClaim(owner, ref, name string, rev, prev workloadRevision, ttl int64
 	return workloadObject{"apiVersion": "tenancy.re8ch.com/v1alpha1", "kind": "TenantResourceClaim", "metadata": workloadObject{"name": name}, "spec": workloadObject{"tenantRef": owner, "capability": "compute.workload.v1", "idempotencyKey": name, "ttlSeconds": ttl, "parameters": params}}
 }
 
-func (s *Server) managedWorkload(w http.ResponseWriter, r *http.Request, action, owner, ref, name, expected string, rev workloadRevision, ttl int64, public bool) {
+func (s *Server) managedWorkload(w http.ResponseWriter, r *http.Request, action, owner, ref, name, expected string, rev workloadRevision, ttl int64, public, probe bool) {
 	var current workloadRevision
 	var generation int64
 	resp := workloadObject{"name": name, "serviceRef": ref}
@@ -438,6 +463,9 @@ func (s *Server) managedWorkload(w http.ResponseWriter, r *http.Request, action,
 			resp["ready"] = generation > 0 && live.Status.ObservedGeneration == generation && (live.Status.Phase == "Ready" || live.Status.Phase == "Expiring")
 			if live.Spec.Parameters.Exposure.Enabled {
 				resp["endpoint"] = live.Status.Endpoint.URL
+			}
+			if probe {
+				addProbe(r, resp, owner, name)
 			}
 			write(w, 200, resp)
 			return
