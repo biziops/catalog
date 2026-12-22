@@ -49,6 +49,7 @@
 - catalog-bff · `confirmQuote`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `createBuild`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `deployWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
+- catalog-bff · `ensureServiceDatabase`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `exposeWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `finishQuote`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `getBuild`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
