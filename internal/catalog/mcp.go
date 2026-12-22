@@ -36,16 +36,19 @@ func (s *Server) mountMCP(mux *http.ServeMux, routes []route) {
 		panic(err)
 	}
 	revision := fmt.Sprintf("sha256:%x", sha256.Sum256(openapi.Catalog))
+	native := map[string]bool{}
 	for _, rt := range routes {
 		if !strings.HasPrefix(rt.Path, "/catalog/v1/") {
 			continue
 		}
 		op := operationFor(spec, rt)
+		native["oas_"+rt.OperationID] = true
 		// Keep OpenAPI regex syntax intact. Validation stays in the REST handler.
 		ms.AddTool(&mcp.Tool{Name: "oas_" + rt.OperationID, Description: op.summary, InputSchema: op.input,
 			Meta:        mcp.Meta{"re8ch.com/catalog": schema{"revision": revision, "operationId": rt.OperationID}},
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: rt.Method == http.MethodGet}}, op.call)
 	}
+	ms.AddReceivingMiddleware(s.publishedOperations(native))
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return ms }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 2 * maxBody})
 	mux.HandleFunc("GET "+metadataPath, func(w http.ResponseWriter, r *http.Request) {
 		write(w, 200, schema{"resource": resource, "authorization_servers": []string{"https://db-rw.re8ch.com/auth/v1"}, "scopes_supported": strings.Fields("openid profile email offline_access")})
