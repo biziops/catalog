@@ -54,7 +54,9 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 		}
 		access, _ := status["access"].(map[string]any)
 		generation, _ := meta["generation"].(float64)
-		if generation > 0 && status["observedGeneration"] == generation && status["phase"] == "Ready" && access["credentialVerified"] == true {
+		params, _ := spec["parameters"].(workloadObject)
+		project, _ := params["project"].(string)
+		if projectSegment.MatchString(project) && access["project"] == project && access["pullCredentialVerified"] == true && generation > 0 && status["observedGeneration"] == generation && status["phase"] == "Ready" && access["credentialVerified"] == true {
 			write(w, 200, map[string]any{"tenantRef": owner, "ready": true})
 			return
 		}
@@ -85,6 +87,8 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 	write(w, 202, map[string]any{"tenantRef": owner, "ready": false})
 }
 
+const providerPullSecret = "catalog-registry-pull"
+
 func pullInstance(result workloadObject, owner, project string) string {
 	if result["tenantRef"] != owner {
 		return ""
@@ -113,7 +117,10 @@ func pullInstance(result workloadObject, owner, project string) string {
 	return found
 }
 
-func (s *Server) bindPull(r *http.Request, owner, ref, ns, name, image string) *apiError {
+func (s *Server) bindPull(r *http.Request, owner, ref, ns, image string) *apiError {
+	if ns != owner+"-default" {
+		return fail(403, "registry projection requires the tenant default namespace")
+	}
 	result, e := s.tenantTool(r, owner, ref, "service_instance_list", workloadObject{})
 	if e != nil {
 		return e
@@ -124,7 +131,7 @@ func (s *Server) bindPull(r *http.Request, owner, ref, ns, name, image string) *
 		return fail(409, "expected one verified pull robot for image project")
 	}
 	resource := "service://" + owner + "/" + instance
-	secret := name + "-pull"
+	const secret = providerPullSecret
 	const kind = "kubernetes:image-pull-secret"
 	out, e := s.tenantTool(r, owner, ref, "service_binding_create", workloadObject{"resource_ref": resource, "binding_type": kind, "parameters": workloadObject{"namespace": ns, "secretName": secret}})
 	if e != nil {

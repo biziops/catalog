@@ -118,7 +118,7 @@ func workloadManifest(kind, ns, ref, name string, rev workloadRevision, live *wo
 		"readinessProbe":  workloadObject{"tcpSocket": workloadObject{"port": "http"}},
 		"securityContext": workloadObject{"allowPrivilegeEscalation": false, "capabilities": workloadObject{"drop": []string{"ALL"}}},
 		"resources":       workloadObject{"requests": workloadObject{"cpu": "10m", "memory": "32Mi"}, "limits": workloadObject{"cpu": "250m", "memory": "256Mi"}}}
-	pod := workloadObject{"imagePullSecrets": []any{workloadObject{"name": name + "-pull"}}, "automountServiceAccountToken": false, "securityContext": workloadObject{"runAsNonRoot": true, "seccompProfile": workloadObject{"type": "RuntimeDefault"}}, "containers": []any{container}}
+	pod := workloadObject{"imagePullSecrets": []any{workloadObject{"name": providerPullSecret}}, "automountServiceAccountToken": false, "securityContext": workloadObject{"runAsNonRoot": true, "seccompProfile": workloadObject{"type": "RuntimeDefault"}}, "containers": []any{container}}
 	return workloadObject{"apiVersion": "apps/v1", "kind": kind, "metadata": meta, "spec": workloadObject{"replicas": 1, "selector": workloadObject{"matchLabels": labels}, "template": workloadObject{"metadata": workloadObject{"labels": labels}, "spec": pod}}}
 }
 
@@ -281,7 +281,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			objects = append(objects, workloadManifest("Service", ns, ref, name, revision, nil, workloadRevision{}))
 		}
 		if revision != current {
-			if e := s.bindPull(r, owner, ref, ns, name, revision.Image); e != nil {
+			if e := s.bindPull(r, owner, ref, ns, revision.Image); e != nil {
 				reply(w, e)
 				return
 			}

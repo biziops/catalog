@@ -34,7 +34,7 @@ func TestRegistryPrepare(t *testing.T) {
 		if step >= len(want) || rpc.Params.Name != want[step] {
 			t.Fatal(rpc.Params.Name, step)
 		}
-		out := []string{`{"tenantRef":"current","instances":[]}`, `{"decision":"preview","tenantRef":"current","resourceRef":"service://current/current-build","requestHash":"sha256:` + strings.Repeat("a", 64) + `"}`, `{"status":"pending"}`, `{"tenantRef":"current","instances":[{"metadata":{"generation":1},"spec":{"tenantRef":"current","plan":"build-push","serviceClass":"registry.harbor.v1","lifecycle":"Requested"},"status":{"phase":"Ready","observedGeneration":1,"access":{"credentialVerified":true,"token":"private"}}}]}`}[step]
+		out := []string{`{"tenantRef":"current","instances":[]}`, `{"decision":"preview","tenantRef":"current","resourceRef":"service://current/current-build","requestHash":"sha256:` + strings.Repeat("a", 64) + `"}`, `{"status":"pending"}`, `{"tenantRef":"current","instances":[{"metadata":{"generation":1},"spec":{"tenantRef":"current","plan":"build-push","parameters":{"project":"current"},"serviceClass":"registry.harbor.v1","lifecycle":"Requested"},"status":{"phase":"Ready","observedGeneration":1,"access":{"project":"current","credentialVerified":true,"pullCredentialVerified":true,"token":"private"}}}]}`}[step]
 		if step == 2 && rpc.Params.Arguments["idempotency_key"] != "catalog-"+strings.Repeat("a", 64) {
 			t.Fatal("bad plan key")
 		}
@@ -71,5 +71,16 @@ func TestPullInstance(t *testing.T) {
 	result["instances"] = []any{row, row}
 	if pullInstance(result, "org", "p") != "" {
 		t.Fatal("ambiguous")
+	}
+}
+
+func TestDefaultNamespaceProjection(t *testing.T) {
+	if e := (*Server)(nil).bindPull(nil, "current", "current/demo/api", "other-default", ""); e == nil || e.status != 403 {
+		t.Fatal("cross namespace projection")
+	}
+	manifest := workloadManifest("Deployment", "current-default", "current/demo/api", "demo", workloadRevision{}, nil, workloadRevision{})
+	pod := manifest["spec"].(workloadObject)["template"].(workloadObject)["spec"].(workloadObject)
+	if pod["imagePullSecrets"].([]any)[0].(workloadObject)["name"] != "catalog-registry-pull" {
+		t.Fatal("wrong projection")
 	}
 }
