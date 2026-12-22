@@ -3,6 +3,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
+COPY openapi ./openapi
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /catalog ./cmd/catalog
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
