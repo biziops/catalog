@@ -168,6 +168,7 @@ func (op operation) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 	}
 	r, _ := http.NewRequestWithContext(ctx, op.Method, resource, nil)
 	r.URL.Path = op.Path
+	r.Body = http.NoBody
 	caller, ok := ctx.Value(mcpCaller{}).(verifiedCaller)
 	if !ok {
 		return nil, fmt.Errorf("verified session required")
@@ -182,8 +183,14 @@ func (op operation) call(ctx context.Context, req *mcp.CallToolRequest) (*mcp.Ca
 	}
 	if op.grouped {
 		var groups map[string]json.RawMessage
-		if json.Unmarshal(raw, &groups) != nil {
+		if json.Unmarshal(raw, &groups) != nil || groups == nil {
 			return invalid()
+		}
+		required, _ := op.input["required"].([]string)
+		for _, key := range required {
+			if groups[key] == nil {
+				return invalid()
+			}
 		}
 		raw = nil
 		for key, data := range groups {
