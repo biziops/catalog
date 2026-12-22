@@ -49,6 +49,7 @@
 - catalog-bff · `confirmQuote`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `createBuild`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `deployWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
+- catalog-bff · `exposeWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `finishQuote`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `getBuild`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `getHealth`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
@@ -62,6 +63,7 @@
 - catalog-bff · `prepareServiceRuntime`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `reserveQuote`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `rollbackWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
+- catalog-bff · `unexposeWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `updateWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - native-ledger · `bifurcate_measurement_record`：由计量网关用服务身份调用，不由页面调用。
 - native-ledger · `bifurcate_measurement_refund`：提供方退款页面尚未做（console.js 操作登记表标注「待提供方页面」）。

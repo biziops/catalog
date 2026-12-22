@@ -194,6 +194,60 @@ paths:
               schema: {type: object}
         default:
           description: Invalid request, missing access, revision conflict or runtime unavailable
+  /catalog/v1/workloads/expose:
+    post:
+      operationId: exposeWorkload
+      tags: [publishing]
+      summary: Apply a managed HTTPS route for a ready native workload
+      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, namespace, expectedImage]
+              properties:
+                expectedImage: {type: string, minLength: 1, maxLength: 512}
+                runtime: {type: string, enum: [native]}
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+      responses:
+        '200':
+          description: Workload ready and route applied. Verify HTTPS availability separately at endpoint.
+          content:
+            application/json:
+              schema: {type: object}
+        default:
+          description: Invalid request, missing access, revision conflict or runtime unavailable
+  /catalog/v1/workloads/unexpose:
+    post:
+      operationId: unexposeWorkload
+      tags: [publishing]
+      summary: Remove a managed HTTPS route for an existing native workload
+      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, namespace, expectedImage]
+              properties:
+                expectedImage: {type: string, minLength: 1, maxLength: 512}
+                runtime: {type: string, enum: [native]}
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+      responses:
+        '200':
+          description: Route deletion confirmed.
+          content:
+            application/json:
+              schema: {type: object}
+        default:
+          description: Invalid request, missing access, revision conflict or runtime unavailable
   /catalog/v1/workloads/status:
     post:
       operationId: getWorkloadStatus

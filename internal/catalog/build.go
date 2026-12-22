@@ -155,6 +155,14 @@ func buildResponse(data map[string]any, ref, repo, id string) (map[string]any, *
 	out := map[string]any{"operationId": op, "state": state, "serviceRef": ref}
 	switch state {
 	case "Pending", "Running", "Cancelled", "Failed":
+		switch data["stage"] {
+		case "supplier", "build", "push", "sign", "verify", "source":
+			out["stage"] = data["stage"]
+		}
+		switch data["reason"] {
+		case "SourceAuthorizationRequired", "SourceRepositoryDenied", "SourceRevisionNotFound", "BuildExecutionFailed", "BuildDigestMissing", "BuildNetworkUnavailable", "BuildRegistryAuthorizationDenied", "BuildSandboxDenied", "BuildStepFailed", "BuildTimeout", "ValueError", "HTTPError", "RuntimeError", "CalledProcessError", "PermissionError", "OSError":
+			out["reason"] = data["reason"]
+		}
 	case "Ready":
 		digest, _ := data["digest"].(string)
 		if !buildDigestPattern.MatchString(digest) {

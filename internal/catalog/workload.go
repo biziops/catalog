@@ -40,6 +40,13 @@ type workloadLive struct {
 		Generation                       int64
 	}
 	Spec struct {
+		Type     string
+		Selector json.RawMessage
+		Ports    []struct {
+			Name       string
+			Port       int
+			TargetPort any
+		}
 		Template struct {
 			Spec struct {
 				Containers []struct {
@@ -54,7 +61,7 @@ type workloadLive struct {
 
 func (s *Server) workloadRoutes() []route {
 	var out []route
-	for _, action := range []string{"deploy", "update", "rollback", "status"} {
+	for _, action := range []string{"deploy", "update", "rollback", "status", "expose", "unexpose"} {
 		id := action + "Workload"
 		if action == "status" {
 			id = "getWorkloadStatus"
@@ -148,6 +155,10 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		var ttl int64
 		var public bool
 		if runtime == "managed" {
+			if action == "expose" || action == "unexpose" {
+				reply(w, invalid("native namespace required"))
+				return
+			}
 			if action == "deploy" {
 				seconds, err := obj.integer("ttlSeconds", false, 300, 2592000)
 				if err != nil || seconds == nil {
@@ -187,7 +198,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			}
 		}
 		var expected string
-		if action == "rollback" || action == "update" {
+		if action == "unexpose" || action == "expose" || action == "rollback" || action == "update" {
 			var err *apiError
 			expected, _, err = obj.str("expectedImage", true, false, length(1, 512))
 			if err != nil {
@@ -211,6 +222,12 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		if _, e := s.authorizeStage(r, ctx, owner, ref, stage); e != nil {
 			reply(w, e)
 			return
+		}
+		if action == "expose" || action == "unexpose" {
+			if _, e := s.authorizeStage(r, ctx, owner, ref, "publish"); e != nil {
+				reply(w, e)
+				return
+			}
 		}
 		if e := s.registeredOwner(r, ctx, owner, ref); e != nil {
 			reply(w, e)
@@ -247,9 +264,41 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			return
 		}
 		response := workloadObject{"namespace": ns, "name": name, "serviceRef": ref}
-		if action == "status" {
+		if action == "unexpose" {
+			out, e := s.tenantTool(r, owner, ref, "tenant_exposure_delete", workloadObject{"name": name, "namespace": ns, "apply": true})
+			if e != nil {
+				reply(w, e)
+				return
+			}
+			if out["tenantRef"] != owner || out["namespace"] != ns || out["name"] != name || out["deleted"] != true {
+				reply(w, fail(502, "route removal unconfirmed"))
+				return
+			}
+			response["deleted"] = true
+			write(w, 200, response)
+			return
+		}
+		if action == "status" || action == "expose" {
 			status := dep.Status
 			response["ready"] = svc != nil && status.ObservedGeneration == dep.Metadata.Generation && status.UpdatedReplicas == 1 && status.AvailableReplicas == 1 && status.Replicas == 1
+			if action == "expose" {
+				if dep.Metadata.Generation <= 0 || response["ready"] != true || !exposableService(svc, name) {
+					reply(w, fail(409, "service rollout or binding not ready"))
+					return
+				}
+				endpoint, e := s.exposeWorkload(r, owner, ref, ns, name)
+				if e != nil {
+					reply(w, e)
+					return
+				}
+				response["endpoint"] = endpoint
+				response["applied"] = true
+			}
+			if action == "status" && exposableService(svc, name) {
+				if endpoint := s.observedEndpoint(r, owner, ref, ns, name); endpoint != "" {
+					response["endpoint"] = endpoint
+				}
+			}
 			response["revision"] = current
 			write(w, 200, response)
 			return
@@ -442,4 +491,64 @@ func (s *Server) registeredOwner(r *http.Request, ctx identityContext, owner, re
 		return fail(404, "registered service not found")
 	}
 	return nil
+}
+
+func exposableService(svc *workloadLive, name string) bool {
+	if svc == nil || svc.Spec.Type != "ClusterIP" || len(svc.Spec.Ports) != 1 {
+		return false
+	}
+	var selector map[string]string
+	if json.Unmarshal(svc.Spec.Selector, &selector) != nil || selector["app.kubernetes.io/name"] != name {
+		return false
+	}
+	port := svc.Spec.Ports[0]
+	return port.Port == 80 && port.Name == "http" && port.TargetPort == "http"
+}
+
+func (s *Server) exposeWorkload(r *http.Request, owner, ref, ns, name string) (string, *apiError) {
+	out, e := s.tenantTool(r, owner, ref, "tenant_exposure_create", workloadObject{"namespace": ns, "name": name, "service": name, "port": 80, "path": "/", "apply": true})
+	if e != nil {
+		return "", e
+	}
+	url := canonicalURL(owner, name)
+	if out["tenantRef"] != owner || url == "" || out["applied"] != true || out["namespace"] != ns || out["name"] != name || out["url"] != url {
+		return "", fail(502, "public exposure unconfirmed")
+	}
+	return url, nil
+}
+
+func canonicalURL(owner, name string) string {
+	label := owner + "-" + name
+	if len(label) > 63 {
+		label = strings.TrimRight(label[:54], "-") + "-" + fmt.Sprintf("%x", sha256.Sum256([]byte(label)))[:8]
+	}
+	if !workloadNS.MatchString(label) {
+		return ""
+	}
+	return "https://" + label + ".apps.re8ch.com"
+
+}
+func (s *Server) observedEndpoint(r *http.Request, owner, ref, ns, name string) string {
+	out, e := s.tenantTool(r, owner, ref, "tenant_exposure_get", workloadObject{"name": name, "namespace": ns})
+	if e != nil || out["tenantRef"] != owner || out["namespace"] != ns {
+		return ""
+	}
+	items, _ := out["items"].([]any)
+	if len(items) != 1 {
+		return ""
+	}
+	route, _ := items[0].(workloadObject)
+	url := canonicalURL(owner, name)
+	if route["name"] != name || route["namespace"] != ns || route["url"] != url {
+		return ""
+	}
+	backends, _ := route["backends"].([]any)
+	if len(backends) != 1 {
+		return ""
+	}
+	backend, _ := backends[0].(workloadObject)
+	if backend["name"] != name || backend["port"] != 80.0 || (backend["namespace"] != nil && backend["namespace"] != ns) || (backend["kind"] != nil && backend["kind"] != "Service") {
+		return ""
+	}
+	return url
 }
