@@ -40,6 +40,7 @@ type workloadLive struct {
 		Generation                       int64
 	}
 	Spec struct {
+		Replicas *int64
 		Type     string
 		Selector json.RawMessage
 		Ports    []struct {
@@ -61,7 +62,7 @@ type workloadLive struct {
 
 func (s *Server) workloadRoutes() []route {
 	var out []route
-	for _, action := range []string{"deploy", "update", "rollback", "status", "expose", "unexpose"} {
+	for _, action := range []string{"deploy", "update", "rollback", "status", "expose", "unexpose", "pause", "resume"} {
 		id := action + "Workload"
 		if action == "status" {
 			id = "getWorkloadStatus"
@@ -153,6 +154,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		}
 		var ns string
 		var ttl int64
+		scale := action == "pause" || action == "resume"
 		var public, probe, diagnostics bool
 		if action == "status" {
 			if runtime != "managed" {
@@ -169,7 +171,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			}
 		}
 		if runtime == "managed" {
-			if action == "expose" || action == "unexpose" {
+			if scale || action == "expose" || action == "unexpose" {
 				reply(w, invalid("native namespace required"))
 				return
 			}
@@ -212,7 +214,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			}
 		}
 		var expected string
-		if action == "unexpose" || action == "expose" || action == "rollback" || action == "update" {
+		if scale || action == "unexpose" || action == "expose" || action == "rollback" || action == "update" {
 			var err *apiError
 			expected, _, err = obj.str("expectedImage", true, false, length(1, 512))
 			if err != nil {
@@ -292,11 +294,20 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			write(w, 200, response)
 			return
 		}
+		paused := dep != nil && dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0
+		if dep != nil {
+			response["pauseRequested"] = paused
+		}
+		if paused && action != "status" && !scale {
+			reply(w, fail(409, "resume workload before changing revision or exposure"))
+			return
+		}
 		if action == "status" || action == "expose" {
 			status := dep.Status
-			response["ready"] = svc != nil && dep.Metadata.Generation > 0 && status.ObservedGeneration == dep.Metadata.Generation && status.UpdatedReplicas == 1 && status.AvailableReplicas == 1 && status.Replicas == 1
+			response["paused"] = paused && dep.Metadata.Generation > 0 && status.ObservedGeneration == dep.Metadata.Generation && status.Replicas == 0 && status.AvailableReplicas == 0 && status.UpdatedReplicas == 0
+			response["ready"] = !paused && svc != nil && dep.Metadata.Generation > 0 && status.ObservedGeneration == dep.Metadata.Generation && status.UpdatedReplicas == 1 && status.AvailableReplicas == 1 && status.Replicas == 1
 			if action == "expose" {
-				if dep.Metadata.Generation <= 0 || response["ready"] != true || !exposableService(svc, name) {
+				if paused || dep.Metadata.Generation <= 0 || response["ready"] != true || !exposableService(svc, name) {
 					reply(w, fail(409, "service rollout or binding not ready"))
 					return
 				}
@@ -339,6 +350,22 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			}
 		}
 		var objects []workloadObject
+		if scale {
+			if svc == nil {
+				reply(w, fail(409, "missing service binding"))
+				return
+			}
+			manifest, err := scaleManifest(dep, ref, current, action == "pause")
+			if err != nil {
+				reply(w, err)
+				return
+			}
+			revision = current
+			response["pauseRequested"] = action == "pause"
+			if manifest != nil {
+				objects = append(objects, manifest)
+			}
+		}
 		if svc == nil {
 			objects = append(objects, workloadManifest("Service", ns, ref, name, revision, nil, workloadRevision{}))
 		}
@@ -579,4 +606,24 @@ func (s *Server) observedEndpoint(r *http.Request, owner, ref, ns, name string) 
 		return ""
 	}
 	return url
+}
+
+func scaleManifest(dep *workloadLive, ref string, current workloadRevision, pause bool) (workloadObject, *apiError) {
+	if dep.Spec.Replicas == nil || *dep.Spec.Replicas < 0 || *dep.Spec.Replicas > 1 {
+		return nil, fail(409, "unexpected replica count")
+	}
+	target := 1
+	if pause {
+		target = 0
+	}
+	if int64(target) == *dep.Spec.Replicas {
+		return nil, nil
+	}
+	var previous workloadRevision
+	if raw := dep.Metadata.Annotations[workloadPrevious]; raw != "" && (json.Unmarshal([]byte(raw), &previous) != nil || !previous.valid(ref)) {
+		return nil, fail(409, "invalid rollback history")
+	}
+	obj := workloadManifest("Deployment", dep.Metadata.Namespace, ref, dep.Metadata.Name, current, dep, previous)
+	obj["spec"].(workloadObject)["replicas"] = target
+	return obj, nil
 }

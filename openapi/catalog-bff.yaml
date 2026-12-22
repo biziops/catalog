@@ -248,6 +248,60 @@ paths:
               schema: {type: object}
         default:
           description: Invalid request, missing access, revision conflict or runtime unavailable
+  /catalog/v1/workloads/pause:
+    post:
+      operationId: pauseWorkload
+      tags: [publishing]
+      summary: Pause a native workload while retaining its route and storage
+      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, namespace, expectedImage]
+              properties:
+                expectedImage: {type: string, minLength: 1, maxLength: 512}
+                runtime: {type: string, enum: [native]}
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+      responses:
+        '202':
+          description: Replica change accepted or already requested. Read status to confirm convergence.
+          content:
+            application/json:
+              schema: {type: object}
+        default:
+          description: Invalid request, missing access, revision conflict or runtime unavailable
+  /catalog/v1/workloads/resume:
+    post:
+      operationId: resumeWorkload
+      tags: [publishing]
+      summary: Resume a native workload while retaining its route and storage
+      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, namespace, expectedImage]
+              properties:
+                expectedImage: {type: string, minLength: 1, maxLength: 512}
+                runtime: {type: string, enum: [native]}
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
+      responses:
+        '202':
+          description: Replica change accepted or already requested. Read status to confirm convergence.
+          content:
+            application/json:
+              schema: {type: object}
+        default:
+          description: Invalid request, missing access, revision conflict or runtime unavailable
   /catalog/v1/workloads/status:
     post:
       operationId: getWorkloadStatus
