@@ -153,8 +153,15 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		}
 		var ns string
 		var ttl int64
-		var public, probe bool
+		var public, probe, diagnostics bool
 		if action == "status" {
+			if runtime != "managed" {
+				diagnostics, _, err = obj.boolean("diagnostics", false)
+				if err != nil {
+					reply(w, err)
+					return
+				}
+			}
 			probe, _, err = obj.boolean("probePublic", false)
 			if err != nil {
 				reply(w, err)
@@ -308,6 +315,14 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			}
 			if probe {
 				addProbe(r, response, owner, name)
+			}
+			if diagnostics {
+				data, e := s.tenantTool(r, owner, ref, "tenant_workload_diagnostics", workloadObject{"namespace": ns, "name": name})
+				if e != nil || data["serviceRef"] != ref || data["namespace"] != ns {
+					response["diagnostics"] = workloadObject{"state": "unavailable"}
+				} else {
+					response["diagnostics"] = data
+				}
 			}
 			response["revision"] = current
 			write(w, 200, response)

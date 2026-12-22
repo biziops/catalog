@@ -269,8 +269,9 @@ paths:
                 - required: [runtime]
                   properties:
                     runtime: {enum: [managed]}
-                  not: {required: [namespace]}
+                  not: {anyOf: [{required: [namespace]}, {required: [diagnostics]}]}
               properties:
+                diagnostics: {type: boolean, default: false, description: "Native runtimes only. Return owned pod phases, event reasons, CPU/memory usage and log counts. Null signals indicate unavailable evidence."}
                 probePublic: {type: boolean, default: false, description: "Return publicProbe state, HTTP status and SHA-256 of the anonymous HTTPS root response up to 1 MiB. Only the canonical observed endpoint is eligible. Redirects are not followed."}
                 runtime: {type: string, enum: [native, managed], default: native}
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
