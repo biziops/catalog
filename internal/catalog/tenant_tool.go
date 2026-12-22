@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-const tenantEndpoint = "https://tools.service.re8ch.com/tenant-native/mcp"
+const tenantEndpoint = "http://workload-executor.tenant-infrastructure.svc/mcp"
 
 // tenantTool is internal to typed handlers. The selected organization comes
 // from their verified membership, never from the browser's routing headers.
-func (s *Server) tenantTool(r *http.Request, tenant, name string, args map[string]any) (map[string]any, *apiError) {
+func (s *Server) tenantTool(r *http.Request, tenant, ref, name string, args map[string]any) (map[string]any, *apiError) {
 	switch name {
 	case "service_binding_create", "service_instance_list", "service_instance_plan", "service_instance_create", "tenant_self_service_capabilities", "tenant_namespace_create", "tenant_claim_get", "tenant_claim_plan", "tenant_claim_create", "tenant_claim_update", "runtime_image_build", "tenant_kubernetes_get", "tenant_kubernetes_apply":
 	default:
@@ -36,6 +36,14 @@ func (s *Server) tenantTool(r *http.Request, tenant, name string, args map[strin
 	}
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("X-RE8CH-Tenant", tenant)
+	if ref != "" {
+		if !strings.HasPrefix(ref, tenant+"/") || checkServiceRef(ref) != nil {
+			return nil, fail(403, "invalid workload service scope")
+		}
+		req.Header.Set("X-Catalog-Service-Ref", ref)
+	} else if name != "tenant_self_service_capabilities" {
+		return nil, fail(403, "missing workload service scope")
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("MCP-Protocol-Version", "2025-06-18")
@@ -105,13 +113,15 @@ func (s *Server) runtimeInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	owner := ctx.ActiveTenantRef
+	var ref string
 	if r.Method == http.MethodPost {
 		obj, e := readObject(r, false)
 		if e != nil {
 			reply(w, e)
 			return
 		}
-		ref, _, err := obj.str("serviceRef", true, false, checkServiceRef)
+		var err *apiError
+		ref, _, err = obj.str("serviceRef", true, false, checkServiceRef)
 		if e = first(err, obj.done()); e != nil {
 			reply(w, e)
 			return
@@ -121,7 +131,7 @@ func (s *Server) runtimeInfo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	state, e := s.tenantTool(r, owner, "tenant_self_service_capabilities", map[string]any{})
+	state, e := s.tenantTool(r, owner, ref, "tenant_self_service_capabilities", map[string]any{})
 	if e != nil {
 		reply(w, e)
 		return
@@ -175,7 +185,7 @@ func (s *Server) runtimeInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, name := range tools {
 		if name == "tenant_namespace_create" {
-			if _, e = s.tenantTool(r, owner, name, map[string]any{"namespace": ns}); e != nil {
+			if _, e = s.tenantTool(r, owner, ref, name, map[string]any{"namespace": ns}); e != nil {
 				reply(w, e)
 				return
 			}

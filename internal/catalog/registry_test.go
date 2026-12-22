@@ -18,6 +18,9 @@ func TestRegistryPrepare(t *testing.T) {
 		if req.URL.String() != tenantEndpoint {
 			return http.DefaultTransport.RoundTrip(req)
 		}
+		if req.Header.Get("X-Catalog-Service-Ref") != "current/demo/api" || req.Header.Get("Authorization") != "Bearer caller" {
+			t.Fatal("unverified scope")
+		}
 		var rpc struct {
 			Params struct {
 				Name      string
@@ -41,6 +44,7 @@ func TestRegistryPrepare(t *testing.T) {
 	for _, code := range []int{202, 200} {
 		req := httptest.NewRequest("POST", "/catalog/v1/runtime/registry", strings.NewReader(`{"serviceRef":"current/demo/api"}`))
 		req.Header.Set("Authorization", "Bearer caller")
+		req.Header.Set("X-Catalog-Service-Ref", "other/demo/api")
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		s.Handler().ServeHTTP(w, req)
