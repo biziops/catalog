@@ -63,8 +63,6 @@ func TestUndeclaredFieldsNeverReachBilling(t *testing.T) {
 		{"POST", "/catalog/v1/services/current%2Fdemo/prices", `{"sourceRef":"s","fixedAmountMinor":1.5}`},
 		{"POST", "/catalog/v1/services/current%2Fdemo/prices", `{"sourceRef":"s","components":[{"meter_code":"Calls","display_unit":"call","bundle_quantity":1,"amount_minor":1}]}`},
 		{"POST", "/catalog/v1/services/current%2Fdemo/dependencies", `{"dependencyServiceRef":"current/demo"}`},
-		{"POST", "/catalog/v1/services/current%2Fdemo/dependencies", `{"dependencyServiceRef":"current/demo","relationship":"requires"}`},
-		{"POST", "/catalog/v1/services/current%2Fdemo/dependencies", `{"dependencyServiceRef":"current/demo","relationship":"bundles"}`},
 		{"POST", "/catalog/v1/quotes", `{"accountId":"00000000-0000-4000-8000-0000000000b1","serviceRef":"demo","scopeHash":"h","expiresAt":"2026-12-31T00:00:00Z","idempotencyKey":"key 1234\n5"}`},
 		{"POST", "/catalog/v1/services/X/publish", `{}`},
 		{"POST", "/catalog/v1/quotes", `{"accountId":"nope","serviceRef":"demo","scopeHash":"h","expiresAt":"2026-12-31T00:00:00Z","idempotencyKey":"key-12345"}`},
@@ -99,6 +97,24 @@ func TestRelayKeepsDeclaredStatuses(t *testing.T) {
 		}
 		if tc.status == 400 && !strings.Contains(w.Body.String(), "pricing mode") {
 			t.Errorf("billing message lost: %s", w.Body.String())
+		}
+	}
+}
+
+func TestSelfDependenciesNeverReachBilling(t *testing.T) {
+	backend := identityBackend(t, "admin")
+	defer backend.Close()
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("billing called: %s", r.URL.Path) }))
+	defer billing.Close()
+	s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL, BillingRWURL: billing.URL, BillingRWToken: "t"}, http.NotFoundHandler())
+	for _, relationship := range []string{"requires", "bundles", "recommends"} {
+		r := httptest.NewRequest("POST", "/catalog/v1/services/current%2Fdemo/dependencies", strings.NewReader(`{"dependencyServiceRef":"current/demo","relationship":"`+relationship+`"}`))
+		r.Header.Set("Authorization", "Bearer user")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusConflict {
+			t.Errorf("%s: got %d %s", relationship, w.Code, w.Body.String())
 		}
 	}
 }

@@ -372,7 +372,7 @@ func (s *Server) putDependency(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if dependency == ref {
-		reply(w, invalid("a service cannot depend on itself"))
+		reply(w, fail(http.StatusConflict, "a service cannot depend on itself"))
 		return
 	}
 	p := merge(serviceManagement(ctx), map[string]any{"p_service_ref": ref, "p_dependency_service_ref": dependency, "p_relationship": relationship})
