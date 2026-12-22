@@ -28,6 +28,7 @@ func (s *Server) routes() []route {
 		{"GET", "/healthz", "getHealth", func(w http.ResponseWriter, _ *http.Request) { write(w, 200, map[string]any{"ok": true}) }},
 		{"GET", "/catalog/v1/context", "getContext", s.context},
 		{"GET", "/catalog/v1/services", "listServices", s.services},
+		{"POST", "/catalog/v1/services/database", "ensureServiceDatabase", s.database},
 		{"POST", "/catalog/v1/services", "registerService", s.registerService},
 		{"PATCH", "/catalog/v1/services/{serviceRef}", "updateService", s.updateService},
 		{"POST", "/catalog/v1/services/{serviceRef}/prices", "publishServicePrice", s.publishPrice},
