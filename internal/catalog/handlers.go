@@ -224,6 +224,19 @@ func (s *Server) registerService(w http.ResponseWriter, r *http.Request) {
 		"p_description": description, "p_endpoint_ref": endpoint, "p_pricing_mode": mode,
 	})
 	status, data := s.rpc(r, true, "billing_catalog_service_register", p)
+	if status == http.StatusConflict {
+		var conflict struct{ Code string }
+		if json.Unmarshal(data, &conflict) == nil && conflict.Code == "23505" {
+			code, rows := s.rpc(r, false, "billing_services_list", actorPayload(ctx))
+			expected := workloadObject{"owner_tenant_ref": ctx.ActiveTenantRef, "service_ref": ref, "name": name, "description": description, "endpoint_ref": endpoint, "pricing_mode": mode, "lifecycle": "paused", "service_kind": "software"}
+			if code == 200 && sameOwnedDraft(rows, expected) {
+				write(w, 200, expected)
+				return
+			}
+		}
+		reply(w, fail(409, "service registration conflicts with existing state"))
+		return
+	}
 	relay(w, status, data, false)
 }
 
@@ -668,4 +681,27 @@ func first(errs ...*apiError) *apiError {
 		}
 	}
 	return nil
+}
+
+func sameOwnedDraft(data []byte, expected workloadObject) bool {
+	var result struct{ Items []workloadObject }
+	if json.Unmarshal(data, &result) != nil {
+		return false
+	}
+	found := false
+	for _, row := range result.Items {
+		if row["service_ref"] != expected["service_ref"] {
+			continue
+		}
+		if found || row["can_manage"] != true {
+			return false
+		}
+		for k, v := range expected {
+			if row[k] != v {
+				return false
+			}
+		}
+		found = true
+	}
+	return found
 }
