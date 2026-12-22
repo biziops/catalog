@@ -14,6 +14,10 @@ the server-only `BIFURCATE_WRITE_TOKEN`.
 
 ## API contracts (closed and complete)
 
+The static release generates [openapi.json](https://catalog.re8ch.com/openapi.json)
+from the BFF contract. Fetch it without credentials. Send UserHub sessions only
+to the trusted Catalog API origins.
+
 - `openapi/catalog-bff.yaml` is the BFF contract. The route table in `internal/catalog/handlers.go`
   must match it operation for operation (`TestRoutesMatchContract`); the BFF refuses any request body
   the schemas do not accept before calling an upstream, and answers only with the declared statuses.

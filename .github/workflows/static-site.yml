@@ -37,6 +37,19 @@ jobs:
         run: |
           mkdir -p release
           cp -R static release/static
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3
+          python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+          import yaml
+
+          spec = yaml.safe_load(Path("openapi/catalog-bff.yaml").read_text())
+          if not spec["openapi"].startswith("3.1.") or not spec["paths"]:
+              raise ValueError("Expected the Catalog OpenAPI 3.1 contract")
+          Path("release/static/openapi.json").write_text(
+              json.dumps(spec, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+          )
+          PYTHON
           cp scripts/publish_cos.py release/publish_cos.py
           printf '%s\n' "${GITHUB_SHA}" > release/revision
 
