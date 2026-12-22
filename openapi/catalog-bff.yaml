@@ -100,7 +100,7 @@ paths:
               required: [serviceRef, query]
               properties:
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
-                query: {type: string, minLength: 1, maxLength: 16384, description: One SQL statement up to 16384 UTF-8 bytes.}
+                query: {type: string, minLength: 1, maxLength: 16384, pattern: '^[^\x00]*[^\s\x00][^\x00]*$', description: One SQL statement up to 16384 UTF-8 bytes.}
       responses:
         '200':
           description: Statement result
