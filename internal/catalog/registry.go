@@ -27,7 +27,7 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result, e := s.tenantTool(r, owner, "service_instance_list", map[string]any{})
+	result, e := s.tenantTool(r, owner, ref, "service_instance_list", map[string]any{})
 	if e != nil {
 		reply(w, e)
 		return
@@ -67,7 +67,7 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args := map[string]any{"name": name, "spec": map[string]any{"serviceClass": "registry.harbor.v1", "planRef": "build-push", "parameters": map[string]any{"quotaGiB": 1, "robotDurationDays": 7}}}
-	plan, e := s.tenantTool(r, owner, "service_instance_plan", args)
+	plan, e := s.tenantTool(r, owner, ref, "service_instance_plan", args)
 	if e != nil {
 		reply(w, e)
 		return
@@ -78,7 +78,7 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args["idempotency_key"] = "catalog-" + strings.TrimPrefix(hash, "sha256:")
-	if _, e = s.tenantTool(r, owner, "service_instance_create", args); e != nil {
+	if _, e = s.tenantTool(r, owner, ref, "service_instance_create", args); e != nil {
 		reply(w, e)
 		return
 	}
@@ -113,8 +113,8 @@ func pullInstance(result workloadObject, owner, project string) string {
 	return found
 }
 
-func (s *Server) bindPull(r *http.Request, owner, ns, name, image string) *apiError {
-	result, e := s.tenantTool(r, owner, "service_instance_list", workloadObject{})
+func (s *Server) bindPull(r *http.Request, owner, ref, ns, name, image string) *apiError {
+	result, e := s.tenantTool(r, owner, ref, "service_instance_list", workloadObject{})
 	if e != nil {
 		return e
 	}
@@ -123,14 +123,14 @@ func (s *Server) bindPull(r *http.Request, owner, ns, name, image string) *apiEr
 	if instance == "" {
 		return fail(409, "expected one verified pull robot for image project")
 	}
-	ref := "service://" + owner + "/" + instance
+	resource := "service://" + owner + "/" + instance
 	secret := name + "-pull"
 	const kind = "kubernetes:image-pull-secret"
-	out, e := s.tenantTool(r, owner, "service_binding_create", workloadObject{"resource_ref": ref, "binding_type": kind, "parameters": workloadObject{"namespace": ns, "secretName": secret}})
+	out, e := s.tenantTool(r, owner, ref, "service_binding_create", workloadObject{"resource_ref": resource, "binding_type": kind, "parameters": workloadObject{"namespace": ns, "secretName": secret}})
 	if e != nil {
 		return e
 	}
-	if out["resourceRef"] != ref || out["bindingType"] != kind || out["state"] != "Ready" || out["namespace"] != ns || out["secretName"] != secret || out["credentialMaterialReturned"] != false {
+	if out["resourceRef"] != resource || out["bindingType"] != kind || out["state"] != "Ready" || out["namespace"] != ns || out["secretName"] != secret || out["credentialMaterialReturned"] != false {
 		return fail(502, "pull binding not confirmed")
 	}
 	return nil

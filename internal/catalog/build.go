@@ -115,7 +115,7 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 		}
 		data, err = s.submitInline(r, input)
 	} else {
-		data, err = s.tenantTool(r, ctx.ActiveTenantRef, "runtime_image_build", workloadObject{"action": "get", "operation_id": id})
+		data, err = s.tenantTool(r, ctx.ActiveTenantRef, ref, "runtime_image_build", workloadObject{"action": "get", "operation_id": id})
 	}
 	if err != nil {
 		reply(w, err)
@@ -190,7 +190,7 @@ func (s *Server) submitInline(r *http.Request, input workloadObject) (workloadOb
 
 // The worker reauthorizes the original caller and uses only this canonical payload.
 func (s *Server) authorizeInline(r *http.Request, tenant, ref, repo string, files map[string]string, requested string) (workloadObject, *apiError) {
-	result, e := s.tenantTool(r, tenant, "service_instance_list", workloadObject{})
+	result, e := s.tenantTool(r, tenant, ref, "service_instance_list", workloadObject{})
 	if e != nil {
 		return nil, e
 	}

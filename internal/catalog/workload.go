@@ -60,7 +60,7 @@ func (s *Server) workloadRoutes() []route {
 }
 
 func (s *Server) workloadRead(r *http.Request, owner, ns, ref, name, kind string) (*workloadLive, *apiError) {
-	result, e := s.tenantTool(r, owner, "tenant_kubernetes_get", workloadObject{"namespace": ns, "name": name, "kind": kind})
+	result, e := s.tenantTool(r, owner, ref, "tenant_kubernetes_get", workloadObject{"namespace": ns, "name": name, "kind": kind})
 	if e != nil {
 		return nil, e
 	}
@@ -281,14 +281,14 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			objects = append(objects, workloadManifest("Service", ns, ref, name, revision, nil, workloadRevision{}))
 		}
 		if revision != current {
-			if e := s.bindPull(r, owner, ns, name, revision.Image); e != nil {
+			if e := s.bindPull(r, owner, ref, ns, name, revision.Image); e != nil {
 				reply(w, e)
 				return
 			}
 			objects = append(objects, workloadManifest("Deployment", ns, ref, name, revision, dep, current))
 		}
 		for _, manifest := range objects {
-			result, e := s.tenantTool(r, owner, "tenant_kubernetes_apply", workloadObject{"namespace": ns, "object": manifest, "apply": true})
+			result, e := s.tenantTool(r, owner, ref, "tenant_kubernetes_apply", workloadObject{"namespace": ns, "object": manifest, "apply": true})
 			if e != nil {
 				reply(w, e)
 				return
@@ -355,7 +355,7 @@ func (s *Server) managedWorkload(w http.ResponseWriter, r *http.Request, action,
 	var generation int64
 	resp := workloadObject{"name": name, "serviceRef": ref}
 	if action != "deploy" {
-		raw, e := s.tenantTool(r, owner, "tenant_claim_get", workloadObject{"name": name})
+		raw, e := s.tenantTool(r, owner, ref, "tenant_claim_get", workloadObject{"name": name})
 		if e != nil {
 			reply(w, e)
 			return
@@ -397,7 +397,7 @@ func (s *Server) managedWorkload(w http.ResponseWriter, r *http.Request, action,
 		}
 	}
 	claim := managedClaim(owner, ref, name, rev, current, ttl, public)
-	plan, e := s.tenantTool(r, owner, "tenant_claim_plan", workloadObject{"claim": claim})
+	plan, e := s.tenantTool(r, owner, ref, "tenant_claim_plan", workloadObject{"claim": claim})
 	if e != nil {
 		reply(w, e)
 		return
@@ -414,7 +414,7 @@ func (s *Server) managedWorkload(w http.ResponseWriter, r *http.Request, action,
 		args["name"] = name
 		args["idempotency_key"] = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%s", name, generation, hash))))
 	}
-	row, e := s.tenantTool(r, owner, tool, args)
+	row, e := s.tenantTool(r, owner, ref, tool, args)
 	if e != nil {
 		reply(w, e)
 		return

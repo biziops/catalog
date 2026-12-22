@@ -82,8 +82,20 @@ func TestRejectToolConfusion(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("Authorization", "Bearer caller")
 	for _, v := range []struct{ org, tool string }{{"admin", "runtime_image_build"}, {"tenant", "platform_kubectl_exec"}} {
-		if _, err := s.tenantTool(r, v.org, v.tool, nil); err == nil || err.status != 403 {
+		if _, err := s.tenantTool(r, v.org, "", v.tool, nil); err == nil || err.status != 403 {
 			t.Fatal(v)
+		}
+	}
+}
+
+func TestExecutorRejectsMissingAndCrossTenantServiceScope(t *testing.T) {
+	s := New(Config{}, http.NotFoundHandler())
+	s.client.Transport = runtimeTransport(func(*http.Request) (*http.Response, error) { t.Fatal("unscoped call reached network"); return nil, nil })
+	for _, ref := range []string{"", "other/project/api"} {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.Header.Set("Authorization", "Bearer caller")
+		if _, e := s.tenantTool(r, "current", ref, "tenant_kubernetes_apply", nil); e == nil || e.status != 403 {
+			t.Fatal("unscoped call accepted")
 		}
 	}
 }
