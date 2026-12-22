@@ -280,7 +280,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		}
 		if action == "status" || action == "expose" {
 			status := dep.Status
-			response["ready"] = svc != nil && status.ObservedGeneration == dep.Metadata.Generation && status.UpdatedReplicas == 1 && status.AvailableReplicas == 1 && status.Replicas == 1
+			response["ready"] = svc != nil && dep.Metadata.Generation > 0 && status.ObservedGeneration == dep.Metadata.Generation && status.UpdatedReplicas == 1 && status.AvailableReplicas == 1 && status.Replicas == 1
 			if action == "expose" {
 				if dep.Metadata.Generation <= 0 || response["ready"] != true || !exposableService(svc, name) {
 					reply(w, fail(409, "service rollout or binding not ready"))
