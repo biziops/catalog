@@ -15,9 +15,12 @@ func (t runtimeTransport) RoundTrip(r *http.Request) (*http.Response, error) { r
 func TestTenantToolThroughCatalog(t *testing.T) {
 	id := identityBackend(t, "admin")
 	defer id.Close()
-	s := New(Config{IdentityUserURL: id.URL + "/user", IdentityRestURL: id.URL}, http.NotFoundHandler())
+	s := New(Config{BillingROURL: "https://billing.test", BillingROToken: "test", IdentityUserURL: id.URL + "/user", IdentityRestURL: id.URL}, http.NotFoundHandler())
 	calls := 0
 	s.client.Transport = runtimeTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == "https://billing.test/rpc/billing_services_list" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"items":[{"service_ref":"current/demo/api","owner_tenant_ref":"current"}]}`))}, nil
+		}
 		if req.URL.String() == workerURL {
 			if req.Header.Get("Authorization") != "Bearer caller" {
 				t.Fatal("missing caller")

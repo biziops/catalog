@@ -27,6 +27,10 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if e := s.registeredOwner(r, ctx, owner, ref); e != nil {
+		reply(w, e)
+		return
+	}
 	result, e := s.tenantTool(r, owner, ref, "service_instance_list", map[string]any{})
 	if e != nil {
 		reply(w, e)
@@ -35,6 +39,14 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 	list, valid := result["instances"].([]any)
 	if !valid || result["tenantRef"] != owner {
 		reply(w, fail(502, "unconfirmed registry inventory"))
+		return
+	}
+	if verifiedShared(result, owner) {
+		if e := s.registryGrant(r, owner, ref); e != nil {
+			reply(w, e)
+			return
+		}
+		write(w, 200, workloadObject{"tenantRef": owner, "ready": true})
 		return
 	}
 	for _, raw := range list {
@@ -48,7 +60,7 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 		if status["phase"] == "Deleted" || meta["deletionTimestamp"] != nil {
 			continue
 		}
-		if status["phase"] == "Failed" {
+		if status["phase"] == "Failed" && meta["name"] != owner+"-build" {
 			reply(w, fail(409, "registry provisioning failed"))
 			return
 		}
@@ -56,7 +68,7 @@ func (s *Server) prepareRegistry(w http.ResponseWriter, r *http.Request) {
 		generation, _ := meta["generation"].(float64)
 		params, _ := spec["parameters"].(workloadObject)
 		project, _ := params["project"].(string)
-		if projectSegment.MatchString(project) && access["project"] == project && access["pullCredentialVerified"] == true && generation > 0 && status["observedGeneration"] == generation && status["phase"] == "Ready" && access["credentialVerified"] == true {
+		if access["registryMode"] != "shared" && projectSegment.MatchString(project) && access["project"] == project && access["pullCredentialVerified"] == true && generation > 0 && status["observedGeneration"] == generation && status["phase"] == "Ready" && access["credentialVerified"] == true {
 			write(w, 200, map[string]any{"tenantRef": owner, "ready": true})
 			return
 		}
@@ -104,7 +116,7 @@ func pullInstance(result workloadObject, owner, project string) string {
 		access, _ := status["access"].(workloadObject)
 		name, _ := meta["name"].(string)
 		gen, _ := meta["generation"].(float64)
-		if spec["tenantRef"] != owner || spec["serviceClass"] != "registry.harbor.v1" || spec["lifecycle"] != "Requested" || params["project"] != project || access["project"] != project || meta["deletionTimestamp"] != nil || gen <= 0 || status["observedGeneration"] != gen || status["phase"] != "Ready" {
+		if access["registryMode"] == "shared" || spec["tenantRef"] != owner || spec["serviceClass"] != "registry.harbor.v1" || spec["lifecycle"] != "Requested" || params["project"] != project || access["project"] != project || meta["deletionTimestamp"] != nil || gen <= 0 || status["observedGeneration"] != gen || status["phase"] != "Ready" {
 			continue
 		}
 		if (spec["plan"] == "pull" && access["credentialVerified"] == true) || (spec["plan"] == "build-push" && access["pullCredentialVerified"] == true) {
@@ -125,6 +137,12 @@ func (s *Server) bindPull(r *http.Request, owner, ref, ns, image string) *apiErr
 	if e != nil {
 		return e
 	}
+	if m := sharedImage.FindStringSubmatch(image); len(m) == 2 {
+		if m[1] != ref || !verifiedShared(result, owner) {
+			return fail(409, "shared projection not confirmed")
+		}
+		return s.registryGrant(r, owner, ref)
+	}
 	project, _, _ := strings.Cut(strings.TrimPrefix(image, "registry.re8ch.com/"), "/")
 	instance := pullInstance(result, owner, project)
 	if instance == "" {
@@ -141,4 +159,40 @@ func (s *Server) bindPull(r *http.Request, owner, ref, ns, image string) *apiErr
 		return fail(502, "pull binding not confirmed")
 	}
 	return nil
+}
+
+func verifiedShared(result workloadObject, tenant string) bool {
+	if result["tenantRef"] != tenant {
+		return false
+	}
+	rows, _ := result["instances"].([]any)
+	for _, raw := range rows {
+		row, _ := raw.(workloadObject)
+		meta, _ := row["metadata"].(workloadObject)
+		spec, _ := row["spec"].(workloadObject)
+		status, _ := row["status"].(workloadObject)
+		access, _ := status["access"].(workloadObject)
+		gen, _ := meta["generation"].(float64)
+		if meta["name"] == tenant+"-build" && meta["deletionTimestamp"] == nil && gen > 0 && status["observedGeneration"] == gen && status["phase"] == "Ready" && spec["tenantRef"] == tenant && spec["serviceClass"] == "registry.harbor.v1" && spec["plan"] == "build-push" && spec["lifecycle"] == "Requested" && access["registryMode"] == "shared" && access["project"] == "re8ch" && access["repositoryPrefix"] == "workloads/"+tenant && access["credentialVerified"] == true && access["pullCredentialVerified"] == true && access["pullSecretName"] == providerPullSecret && access["pullSecretNamespace"] == tenant+"-default" {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) registryGrant(r *http.Request, owner, ref string) *apiError {
+	state, e := s.tenantTool(r, owner, ref, "tenant_self_service_capabilities", workloadObject{})
+	if e != nil {
+		return e
+	}
+	if state["tenantRef"] == owner && (state["role"] == "admin" || state["role"] == "operator") {
+		grants, _ := state["grantedConsumables"].([]any)
+		for _, v := range grants {
+			g, _ := v.(workloadObject)
+			if g["consumableRef"] == "registry.harbor.v1" && g["canRequest"] == true {
+				return nil
+			}
+		}
+	}
+	return fail(403, "registry entitlement required")
 }

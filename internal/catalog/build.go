@@ -87,6 +87,7 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 		reply(w, invalid("expected tenant/project/service"))
 		return
 	}
+	active := ctx.ActiveTenantRef
 	for _, stage := range stages {
 		var denied *apiError
 		ctx, denied = s.authorizeStage(r, ctx, parts[0], ref, stage)
@@ -100,6 +101,14 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 	var err *apiError
 	if files != nil {
 		if r.URL.Path == "/catalog/v1/builds/authorize" {
+			if parts[0] != active {
+				reply(w, fail(403, "select service owner organization"))
+				return
+			}
+			if e := s.registeredOwner(r, ctx, active, ref); e != nil {
+				reply(w, e)
+				return
+			}
 			payload, e := s.authorizeInline(r, parts[0], ref, repo, files, credential)
 			if e != nil {
 				reply(w, e)
@@ -135,6 +144,11 @@ func buildResponse(data map[string]any, ref, repo, id string) (map[string]any, *
 	prefix, tag, _ := strings.Cut(target, ":")
 	project, actual, _ := strings.Cut(prefix, "/")
 	state, _ := data["state"].(string)
+	host := "registry.re8ch.com/"
+	if prefix == "re8ch/workloads/"+ref {
+		host = "workload-images.service.re8ch.com/"
+		actual = repo
+	}
 	if !buildIDPattern.MatchString(op) || (id != "" && id != op) || !projectSegment.MatchString(project) || actual != repo || tag == "" {
 		return nil, fail(502, "invalid build binding")
 	}
@@ -146,7 +160,7 @@ func buildResponse(data map[string]any, ref, repo, id string) (map[string]any, *
 		if !buildDigestPattern.MatchString(digest) {
 			return nil, fail(502, "invalid build digest")
 		}
-		out["imageRef"] = "registry.re8ch.com/" + prefix + "@" + digest
+		out["imageRef"] = host + prefix + "@" + digest
 	default:
 		return nil, fail(502, "invalid build state")
 	}
@@ -210,7 +224,7 @@ func (s *Server) authorizeInline(r *http.Request, tenant, ref, repo string, file
 		gen, _ := meta["generation"].(float64)
 		p, _ := access["project"].(string)
 		c, _ := access["robotCredentialRef"].(string)
-		if spec["tenantRef"] != tenant || spec["serviceClass"] != "registry.harbor.v1" || spec["plan"] != "build-push" || spec["lifecycle"] != "Requested" || params["project"] != p || !projectSegment.MatchString(p) || meta["deletionTimestamp"] != nil || gen <= 0 || status["observedGeneration"] != gen || status["phase"] != "Ready" || access["credentialVerified"] != true || !pattern.MatchString(c) || requested != "" && requested != c {
+		if access["registryMode"] == "shared" || spec["tenantRef"] != tenant || spec["serviceClass"] != "registry.harbor.v1" || spec["plan"] != "build-push" || spec["lifecycle"] != "Requested" || params["project"] != p || !projectSegment.MatchString(p) || meta["deletionTimestamp"] != nil || gen <= 0 || status["observedGeneration"] != gen || status["phase"] != "Ready" || access["credentialVerified"] != true || !pattern.MatchString(c) || requested != "" && requested != c {
 			continue
 		}
 		if robot != "" {
@@ -219,9 +233,21 @@ func (s *Server) authorizeInline(r *http.Request, tenant, ref, repo string, file
 		project, robot = p, c
 	}
 	if robot == "" {
-		return nil, fail(409, "verified push registry required")
+		if requested != "" || !verifiedShared(result, tenant) {
+			return nil, fail(409, "verified push registry required")
+		}
+		if e := s.registryGrant(r, tenant, ref); e != nil {
+			return nil, e
+		}
+		project = "re8ch"
+		repo = "workloads/" + ref
 	}
 	snapshot, _ := json.Marshal([]any{ref, files, robot})
 	tag := fmt.Sprintf("src-%x", sha256.Sum256(snapshot))
-	return workloadObject{"tenant": tenant, "project": project, "target": project + "/" + repo + ":" + tag, "context": "inline", "dockerfile": "Dockerfile", "platforms": []string{"linux/amd64"}, "buildArgs": workloadObject{}, "credentialRef": robot, "attestations": workloadObject{"sbom": true, "provenance": "mode=max"}, "sign": true, "scan": true, "idempotencyKey": tag, "files": files}, nil
+	payload := workloadObject{"tenant": tenant, "project": project, "target": project + "/" + repo + ":" + tag, "context": "inline", "dockerfile": "Dockerfile", "platforms": []string{"linux/amd64"}, "buildArgs": workloadObject{}, "credentialRef": robot, "attestations": workloadObject{"sbom": true, "provenance": "mode=max"}, "sign": true, "scan": true, "idempotencyKey": tag, "files": files}
+	if robot == "" {
+		delete(payload, "credentialRef")
+		payload["registryMode"] = "shared"
+	}
+	return payload, nil
 }

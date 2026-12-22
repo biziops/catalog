@@ -35,7 +35,7 @@ paths:
     post:
       operationId: prepareBuildRegistry
       tags: [publishing]
-      summary: Reuse a verified build registry or request 1 GiB and a seven-day robot lease
+      summary: Request a verified image registry with a tenant-bound repository and pull projection
       x-frontend: {called: false, reason: Native client preparation.}
       requestBody:
         required: true
@@ -807,7 +807,7 @@ components:
       type: string
       maxLength: 512
       description: The repository suffix must match the project and service of serviceRef.
-      pattern: '^registry\.re8ch\.com/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*@sha256:[a-f0-9]{64}$'
+      pattern: '^(registry\.re8ch\.com/|workload-images\.service\.re8ch\.com/re8ch/workloads/)[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*@sha256:[a-f0-9]{64}$'
     ServiceRef: {type: string, pattern: '^[a-z0-9][a-z0-9._/-]{2,127}$'}
     ServiceName: {type: string, minLength: 1, maxLength: 120, pattern: '\S'}
     ServiceDescription: {type: [string, 'null'], maxLength: 2000}
