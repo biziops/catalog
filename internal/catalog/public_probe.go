@@ -10,8 +10,8 @@ import (
 )
 
 func addProbe(r *http.Request, result workloadObject, owner, name string) {
-	endpoint, _ := result["endpoint"].(string)
-	if endpoint == "" || endpoint != canonicalURL(owner, name) {
+	endpoint := canonicalURL(owner, name)
+	if endpoint == "" || result["endpoint"] != endpoint {
 		result["publicProbe"] = workloadObject{"state": "unavailable"}
 		return
 	}
