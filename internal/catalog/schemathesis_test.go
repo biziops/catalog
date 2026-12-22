@@ -57,13 +57,28 @@ func TestSchemathesis(t *testing.T) {
 	up := httptest.NewServer(upstream)
 	defer up.Close()
 
-	bff := httptest.NewServer(New(Config{
+	server := New(Config{
 		IdentityUserURL: up.URL + "/user", IdentityRestURL: up.URL + "/identity",
 		BillingROURL: up.URL + "/billing", BillingRWURL: up.URL + "/billing", BillingROToken: "ro", BillingRWToken: "rw",
 		BifurcateURL: up.URL + "/bifurcate", ConnecToolURL: up.URL + "/connectool", AmongClustersURL: up.URL + "/among",
 		BifurcateTenantContextSecret: "context", BifurcateWriteToken: "write", QuoteFinishToken: "usage-token",
 		AllowedOrigins: []string{"https://catalog.re8ch.com"},
-	}, http.NotFoundHandler()).Handler())
+	}, http.NotFoundHandler())
+	server.client.Transport = runtimeTransport(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host == strings.TrimPrefix(up.URL, "http://") {
+			return http.DefaultTransport.RoundTrip(req)
+		}
+		if req.URL.String() != tenantEndpoint || req.Header.Get("Authorization") != "Bearer "+session || req.Header.Get("X-RE8CH-Tenant") != "fixture-org" {
+			t.Errorf("unexpected upstream request to %s", req.URL.Host)
+			return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+		}
+		var rpc struct{ Params struct{ Name string } }
+		if err := json.NewDecoder(req.Body).Decode(&rpc); err != nil || rpc.Params.Name != "tenant_self_service_capabilities" {
+			return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":1,"jsonrpc":"2.0","result":{"structuredContent":{"tenantRef":"fixture-org","nativeAccess":true,"readyNamespaces":["fixture-org-default"],"capabilities":[]}}}`))}, nil
+	})
+	bff := httptest.NewServer(server.Handler())
 	defer bff.Close()
 
 	args := []string{"run", "../../openapi/catalog-bff.yaml", "--url", bff.URL,
