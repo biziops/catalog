@@ -39,7 +39,7 @@ const CATALOG_API = {
   listResources: ['GET', '/resources'],
   createResource: ['POST', '/resources'],
 };
-async function catalogApi(operationId, { params = {}, body } = {}) {
+async function catalogApi(operationId, { params = {}, query = {}, body } = {}) {
   if (!token()) throw Error('AUTH_REQUIRED');
   const [method, template] = CATALOG_API[operationId] || [];
   if (!method) throw Error('Unknown Catalog operation ' + operationId);
@@ -47,11 +47,12 @@ async function catalogApi(operationId, { params = {}, body } = {}) {
     if (params[name] == null) throw Error('Missing ' + name);
     return encodeURIComponent(params[name]);
   });
+  const search = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined)).toString();
   const headers = { Authorization: `Bearer ${token()}` };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const base = method === 'GET' ? DATA_RO : DATA_RW;
   // contract: wrapper catalogApi
-  const r = await fetch(base + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error' });
+  const r = await fetch(base + path + (search ? '?' + search : ''), { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined, cache: 'no-store', redirect: 'error' });
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     const error = Error(d.error || `Catalog API ${r.status}`);

@@ -241,7 +241,7 @@
 
   function signedOut(page = 'services') {
     const what = { services: ['登录后查看组织服务', '服务目录只显示你的组织有权看到的服务。'], usage: ['登录后查看用量与配额', '用量和配额按你在 User Hub 选择的当前组织显示。'],
-      publish: ['登录后管理发布', '只有签发组织的 admin 可以登记、定价和发布服务。'] }[page];
+      publish: ['登录后管理发布', '签发组织的 admin 和获得项目授权的成员可以登记、定价和发布服务。'] }[page];
     put(node('section', { class: 'card gate' },
       node('h2', { text: what[0] }),
       node('p', { text: what[1] + '登录通过 User Hub 完成，Catalog 不保存你的密码。' }),

@@ -17,6 +17,8 @@ jobs:
       # and internal/catalog compares the BFF route table with openapi/catalog-bff.yaml.
       - run: go test ./...
       - run: go vet ./...
+      # Page rules that run without a browser.
+      - run: node tests/siren.cjs && node tests/publish-access.cjs
 
   # The pinned identity-gitops inventory must equal upstream api/contracts.json at its commit.
   # When upstream main has moved, the job leaves a notice to re-pin (python3 scripts/identity_contracts.py pin).
