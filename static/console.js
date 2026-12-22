@@ -430,7 +430,7 @@
       node('h3', { id: 'edit-1', text: '2. 价格版本' }),
       s.price ? node('p', { class: 'note', text: `当前 v${s.price.version} · ${when(s.price.effective_at)} 生效` + (s.price.fixed_amount_minor != null ? ` · 固定价 ${yuan(s.price.fixed_amount_minor)}` : '') + ((s.price.components || []).length ? ` · ${(s.price.components || []).length} 个计量项` : '') }) : null,
       admin ? form([
-        ...(s.pricing_mode === 'metered' ? [] : [['fixed', '固定价（元）', { placeholder: '例如 99.00', value: s.price?.fixed_amount_minor != null ? (Number(s.price.fixed_amount_minor) / 100).toFixed(2) : '' }]]),
+        ...(s.pricing_mode === 'metered' ? [] : [['fixed', '固定价（元）', { placeholder: s.pricing_mode === 'fixed' ? '免费软件填 0' : '例如 99.00', value: s.price?.fixed_amount_minor != null ? (Number(s.price.fixed_amount_minor) / 100).toFixed(2) : '' }]]),
         ['sourceRef', '价格来源', { value: `catalog/${ref}/${today}`, wide: true, hint: '说明这版价格的依据，例如定价文档或审批编号。' }],
       ], '发布新价格版本', async (v) => {
         const components = [...compRows.children].map((tr) => Object.fromEntries([...tr.querySelectorAll('input')].map((i) => [i.name, i.value.trim()]))).filter((c) => c.meter_code || c.amount)
@@ -458,7 +458,7 @@
 
       node('h3', { id: 'edit-4', text: '5. 发布' }),
       node('p', { class: 'note', text: '发布时服务端核对价格与计价模式一致，并检查交付端点健康；通过后服务出现在其他组织的目录里，可以开通。' }),
-      admin ? form([], s.lifecycle === 'published' ? '重新发布' : '健康校验并发布', async () => { await catalogApi('publishService', { params, body: {} }); return after('已发布。'); }) : deny());
+      admin ? form([['namespace', '工作负载命名空间', { hint: '原生工作负载请填写部署时的命名空间，其余服务留空。' }]], s.lifecycle === 'published' ? '重新发布' : '健康校验并发布', async (v) => { await catalogApi('publishService', { params, body: v.namespace ? { namespace: v.namespace } : {} }); return after('已发布。'); }) : deny());
     if (admin) attachSignals(sheet, opRows, s.pricing_mode);
     if (!sheet.open) { sheet.showModal(); sheet.scrollTop = 0; }
   }

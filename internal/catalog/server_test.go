@@ -380,6 +380,9 @@ func TestCatalogManagementRPCs(t *testing.T) {
 	}{
 		{"PATCH", "", "billing_service_update", "p_manage_tenants", `{"name":"Demo","description":"","endpointRef":"https://demo.example","pricingMode":"fixed","lifecycle":"paused"}`, 200},
 		{"PATCH", "", "", "", `{"name":"Demo","endpointRef":"https://demo.example","pricingMode":"fixed","lifecycle":"published"}`, 400},
+		{"POST", "/prices", "", "", `{"fixedAmountMinor":-1,"sourceRef":"catalog/demo"}`, 400},
+		{"POST", "/publish", "", "", `{"healthy":true}`, 400},
+		{"POST", "/prices", "billing_service_publish_price", "p_manage_tenants", `{"fixedAmountMinor":0,"components":[],"sourceRef":"catalog/demo"}`, 200},
 		{"POST", "/prices", "billing_service_publish_price", "p_manage_tenants", `{"fixedAmountMinor":12,"sourceRef":"catalog/demo"}`, 200},
 		{"POST", "/prices", "", "", `{"p_pricing_admin":true,"p_manage_tenants":["other"],"fixedAmountMinor":12,"sourceRef":"catalog/demo"}`, 400},
 		{"POST", "/dependencies", "billing_service_dependency_put", "p_manage_tenants", `{"dependencyServiceRef":"other/read","relationship":"requires"}`, 200},
@@ -413,7 +416,7 @@ func TestCatalogManagementRPCs(t *testing.T) {
 							t.Errorf("unexpected %s", k)
 						}
 					}
-					if tc.suffix == "/prices" && (payload["p_pricing_admin"] != false || payload["p_fixed_amount_minor"] != float64(12)) {
+					if tc.suffix == "/prices" && (payload["p_pricing_admin"] != false || payload["p_fixed_amount_minor"] != map[bool]float64{true: 0, false: 12}[strings.Contains(tc.body, `"fixedAmountMinor":0`)]) {
 						t.Error("invalid pricing parameters")
 					}
 					io.WriteString(w, `{"ok":true}`)
