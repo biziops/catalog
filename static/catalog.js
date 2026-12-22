@@ -421,7 +421,7 @@
   // settles and grants the organization's entitlement. The intent (wallet, idempotency key, expiry,
   // scope) is kept in this tab before the first call, so a retry after a lost reply repeats the
   // same request and the database returns the same quote instead of reserving twice.
-  const intentKey = (ref) => 're8ch.catalog.open.' + ref;
+  const intentKey = (ref) => 're8ch.catalog.open.' + encodeURIComponent(book?.context?.activeTenantRef || '') + '.' + encodeURIComponent(ref);
   const readIntent = (ref) => { try { const i = JSON.parse(sessionStorage.getItem(intentKey(ref)) || 'null'); return i && new Date(i.expires) > new Date() ? i : null; } catch { return null; } };
   const saveIntent = (ref, i) => i ? sessionStorage.setItem(intentKey(ref), JSON.stringify(i)) : sessionStorage.removeItem(intentKey(ref));
   const sha256 = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
