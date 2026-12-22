@@ -83,7 +83,7 @@ paths:
         '200': {description: Ready}
         '202': {description: Requested. Check runtime before deploying.}
         default: {description: Invalid request or authorization missing}
-  /catalog/v1/services/database:
+  /catalog/v1/runtime/database:
     post:
       operationId: ensureServiceDatabase
       tags: [publishing]

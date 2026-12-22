@@ -45,7 +45,7 @@ func TestDatabaseProvision(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":1,"jsonrpc":"2.0","result":{"structuredContent":` + out + `}}`))}, nil
 	})
 	for _, code := range []int{202, 200} {
-		req := httptest.NewRequest("POST", "/catalog/v1/services/database", strings.NewReader(`{"storageGiB":1,"serviceRef":"current/demo/api"}`))
+		req := httptest.NewRequest("POST", "/catalog/v1/runtime/database", strings.NewReader(`{"storageGiB":1,"serviceRef":"current/demo/api"}`))
 		req.Header.Set("Authorization", "Bearer caller")
 		req.Header.Set("X-Catalog-Service-Ref", "other/demo/api")
 		req.Header.Set("Content-Type", "application/json")
