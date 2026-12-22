@@ -37,6 +37,7 @@
 | identity-rpc | POST | `catalog_subscriptions` | native-catalog · `catalog_subscriptions` | static/catalog.js |
 | identity-rpc | POST | `catalog_usage` | native-catalog · `catalog_usage` | static/console.js |
 | identity-rpc | POST | `credit_wallet_ensure` | native-ledger · `credit_wallet_ensure` | static/bifurcate.js |
+| identity-rpc | POST | `identity_center` | identity-organizations-rpc · `identityCenter` | static/console.js |
 | identity-rpc | POST | `my_journal` | native-ledger · `my_journal` | static/ledger.js |
 | identity-rpc | POST | `harbor_membership` | **待补** biziops/identity-gitops#520 | static/books.js |
 | strata-storage | GET | `/v1/artifact/inspect` | **待补** biziops/identity-gitops#520 | static/books.js |

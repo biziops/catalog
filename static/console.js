@@ -35,12 +35,12 @@
     rpc('账本', 'credit_wallet_ensure', '为组织开通某币种钱包（不充值）', 'p_owner_kind, p_owner_ref, p_unit', '写入', 'owner / admin / billing', '#bifurcate', 'Bifurcate 配置'),
     rpc('发布管理', 'catalog_earnings', '当前组织作为签发方的收入、平台费与退款', '', '只读', '当前组织成员', '#publish/earnings', '收入'),
     bff('发布管理', 'GET', '/context', '当前用户、活动组织与 Catalog 角色', '', '只读', '', '#publish', '发布管理'),
-    bff('发布管理', 'POST', '/services', '以当前组织登记服务（草稿）', 'serviceRef, name, description, endpointRef, pricingMode', '写入', 'admin', '#publish/new', '登记服务'),
+    bff('发布管理', 'POST', '/services', '以当前组织登记服务（草稿）', 'serviceRef, name, description, endpointRef, pricingMode', '写入', 'admin / 获授权 operator', '#publish/new', '登记服务'),
     bff('发布管理', 'PATCH', '/services/{serviceRef}', '修改服务信息，或暂停 / 下架', 'name, description, endpointRef, pricingMode, lifecycle', '写入', 'admin', '#publish', '我的服务 › 基本信息'),
-    bff('发布管理', 'POST', '/services/{serviceRef}/prices', '发布不可变价格版本（固定价和 / 或计量项）', 'fixedAmountMinor, components[], sourceRef', '写入', 'admin', '#publish', '我的服务 › 价格'),
+    bff('发布管理', 'POST', '/services/{serviceRef}/prices', '发布不可变价格版本（固定价和 / 或计量项）', 'fixedAmountMinor, components[], sourceRef', '写入', 'admin / 获授权 operator', '#publish', '我的服务 › 价格'),
     bff('发布管理', 'POST', '/services/{serviceRef}/dependencies', '声明依赖：requires / bundles 进入报价，recommends 不进', 'dependencyServiceRef, relationship', '写入', 'admin', '#publish', '我的服务 › 依赖'),
-    bff('发布管理', 'PUT', '/services/{serviceRef}/interfaces', '整体替换服务的接口操作声明', 'interfaces[{method,path,summary}], source', '写入', 'admin', '#publish', '我的服务 › 接口操作'),
-    bff('发布管理', 'POST', '/services/{serviceRef}/publish', '健康校验通过后上架', '', '写入', 'admin', '#publish', '我的服务 › 发布'),
+    bff('发布管理', 'PUT', '/services/{serviceRef}/interfaces', '整体替换服务的接口操作声明', 'interfaces[{method,path,summary}], source', '写入', 'admin / 获授权 operator', '#publish', '我的服务 › 接口操作'),
+    bff('发布管理', 'POST', '/services/{serviceRef}/publish', '健康校验通过后上架', '', '写入', 'admin / 获授权 operator', '#publish', '我的服务 › 发布'),
     bff('发布管理', 'GET', '/resources', '当前组织的外援资源', '', '只读', '', '#publish/resources', '外援资源'),
     bff('发布管理', 'POST', '/resources', '登记外援资源（算力、MCP 工具、集群）', 'providerKind, spec', '写入', 'admin / operator', '#publish/resources', '外援资源'),
     bff('服务端', 'POST', '/quotes/{quoteId}/finish', '交付失败时释放报价', 'success, jobRef, resultHash', '释放 Credits', '交付服务（服务令牌）', null, null, '由交付服务调用'),
@@ -242,7 +242,8 @@
 
   // ===================== 发布管理 =====================
   let ctxBff = undefined, ctxLoading = false, ctxError = '', earnings = null, earnError = '', extRes = null, extError = '';
-  const isAdmin = () => !!ctxBff?.memberships?.some((m) => m.tenantRef === ctxBff.activeTenantRef && m.role === 'admin');
+  // access follows the BFF's stage rules; grants are the person's own project permissions.
+  let access = publishAccess(null, null), grantError = '';
   const isOperator = () => !!ctxBff?.memberships?.some((m) => m.tenantRef === ctxBff.activeTenantRef && ['admin', 'operator'].includes(m.role));
   async function loadContext() {
     if (ctxBff !== undefined || ctxLoading) return;
@@ -250,9 +251,15 @@
     try {
       // The BFF's own context carries the Catalog role it enforces (billing_wallets' context does not).
       const d = await catalogApi('getContext');
-      ctxBff = d; ctxError = '';
+      ctxBff = d; ctxError = grantError = '';
+      let organizations = null;
+      if (d.memberships?.some((m) => m.role === 'operator')) {
+        try { organizations = (await ledgerRpc('identity_center')).organizations; }
+        catch (error) { grantError = K().explain(error); }
+      }
+      access = publishAccess(d, organizations);
     }
-    catch (error) { ctxBff = null; ctxError = K().explain(error); }
+    catch (error) { ctxBff = null; access = publishAccess(null, null); ctxError = K().explain(error); }
     ctxLoading = false;
     if (location.hash.startsWith('#publish')) K().render();
   }
@@ -274,30 +281,37 @@
   };
 
   function roleNote() {
-    const { node, orgName } = K();
+    const { node } = K();
     if (!ctxBff) return node('p', { class: 'open-msg warn', text: '管理接口暂时连不上（' + ctxError + '）。下面的列表来自服务目录，修改操作可能失败。' });
-    const me = ctxBff.memberships?.find((m) => m.tenantRef === ctxBff.activeTenantRef);
-    return node('p', { class: 'muted', text: `当前组织 ${orgName(ctxBff.activeTenantRef)} · 你的 Catalog 角色 ${me?.role || '无'}` + (isAdmin() ? '' : ' · 只有 admin 能登记、定价和发布服务；在 User Hub 切换到你是 admin 的组织。') });
+    return node('p', { class: 'muted', text: `当前组织 ${ownerName(access.active)} · 你的 Catalog 角色 ${access.role(access.active) || '无'}`
+      + (access.role(access.active) === 'admin' ? '' : ' · 登记、定价、接口和发布需要组织的 admin，或由管理员在 User Hub 按项目授权。')
+      + (grantError ? ` · 项目授权暂时读不到（${grantError}），获授权的操作可能没有显示。` : '') });
   }
 
+  // The BFF context names every membership, also before the wallet context has loaded.
+  const ownerName = (org) => ctxBff?.memberships?.find((m) => m.tenantRef === org)?.displayName || K().orgName(org);
+
+  // can_manage marks the active organization's services; a viewer sees them without editing.
+  const manageable = (s) => s.can_manage || access.any(s.owner_tenant_ref, s.service_ref);
+
   function renderMine() {
-    const { node, put, services, status, lifecycles, modes, orgName, when } = K();
+    const { node, put, services, status, lifecycles, modes, when } = K();
     const all = services();
     if (!all) return put(loadingCard('正在读取服务目录…'));
-    const mine = all.filter((s) => s.can_manage);
+    const mine = all.filter(manageable);
     put(
       node('div', { class: 'toolbar' }, roleNote(), node('span', { class: 'grow' }),
-        isAdmin() ? node('a', { class: 'ghost primary-ghost', href: '#publish/new' }, '＋ 登记服务') : null),
+        access.owners().length ? node('a', { class: 'ghost primary-ghost', href: '#publish/new' }, '＋ 登记服务') : null),
       mine.length ? table(['服务', '生命周期', '价格', '接口操作', '下一步'], mine.map((s) => {
         const [tone, label] = status(s), open = () => { location.hash = 'publish/service/' + encodeURIComponent(s.service_ref); };
         const next = !s.price ? '发布价格' : s.lifecycle !== 'published' ? '发布上架' : !s.provider_healthy ? '等待健康检查' : !(s.interfaces || []).length ? '登记接口操作' : '—';
         return node('tr', { tabindex: '0', on: { click: open, keydown: (e) => { if (e.key === 'Enter') open(); } } },
           td('服务', node('div', { class: 'svc' }, K().glyph(s.service_ref), node('div', {}, node('b', { text: s.name || s.service_ref }), node('code', { text: s.service_ref })))),
-          td('生命周期', node('span', { class: 'pill ' + tone, text: label }), node('small', { text: orgName(s.owner_tenant_ref) })),
+          td('生命周期', node('span', { class: 'pill ' + tone, text: label }), node('small', { text: ownerName(s.owner_tenant_ref) })),
           td('价格', s.price ? `v${s.price.version}` : '未发布', node('small', { text: modes[s.pricing_mode] || s.pricing_mode })),
           td('接口操作', String((s.interfaces || []).length)),
           td('下一步', next));
-      })) : node('div', { class: 'card empty', text: '你所在的组织还没有可管理的服务。' + (isAdmin() ? '点「登记服务」开始。' : '') }),
+      })) : node('div', { class: 'card empty', text: '你所在的组织还没有可管理的服务。' + (access.owners().length ? '点「登记服务」开始。' : '') }),
       node('p', { class: 'note', text: '流程：登记（草稿）→ 发布价格版本 → 声明依赖和接口操作 → 健康校验通过后发布。价格版本不可修改，新版本只对之后的订单生效。' }));
   }
 
@@ -357,20 +371,33 @@
     const { node, sheet, closeButton, reload } = K();
     if (sheet.dataset.ref === 'register' && sheet.open) return;
     sheet.dataset.ref = 'register';
-    sheet.replaceChildren(node('header', {}, node('div', {}, node('h2', { id: 'sheet-title', text: '登记服务' }), node('code', { text: ctxBff?.activeTenantRef ? '签发组织 ' + ctxBff.activeTenantRef : '' })), closeButton()),
-      isAdmin() ? form([
-        ['serviceRef', '服务编号', { required: true, placeholder: (ctxBff?.activeTenantRef || 'org') + '/my-service.v1', hint: '全局唯一，登记后不能修改。' }],
+    const owners = access.owners(), first = owners[0];
+    const example = (org) => { const p = access.registerProjects(org); return p.length ? `${org}/${p[0]}/my-service` : `${org}/my-service.v1`; };
+    const refHint = (org) => {
+      const p = access.registerProjects(org);
+      return '全局唯一，登记后不能修改。' + (p.length ? `你在这个组织可登记的项目：${p.join('、')}，编号写成 ${org}/项目/服务。` : org !== access.active ? `须以 ${org}/ 开头。` : '');
+    };
+    sheet.replaceChildren(node('header', {}, node('div', {}, node('h2', { id: 'sheet-title', text: '登记服务' }), node('code', { text: owners.length === 1 ? '签发组织 ' + ownerName(first) : '' })), closeButton()),
+      owners.length ? form([
+        ...(owners.length > 1 ? [['owner', '签发组织', { options: owners.map((o) => [o, ownerName(o) + (o === access.active ? '（当前）' : '')]), value: first, wide: true, hint: '只影响这次登记，不会切换你的当前组织。' }]] : []),
+        ['serviceRef', '服务编号', { required: true, placeholder: example(first), hint: refHint(first) }],
         ['name', '名称', { required: true }],
         ['description', '说明', { area: true, wide: true }],
         ['endpointRef', '交付端点', { required: true, placeholder: 'https://… 或 finops:…', wide: true }],
         ['pricingMode', '计价模式', { options: mode, value: 'fixed' }],
       ], '登记为草稿', async (v) => {
-        await catalogApi('registerService', { body: v });
+        const { owner = first, ...body } = v, ownerTenantRef = access.owner(owner);
+        if (!access.can('register', owner, v.serviceRef)) throw local(`你不能在 ${ownerName(owner)} 登记 ${v.serviceRef}。${refHint(owner)}`);
+        await catalogApi('registerService', { body: ownerTenantRef ? { ...body, ownerTenantRef } : body });
         await reload();
         setTimeout(() => { location.hash = 'publish/service/' + encodeURIComponent(v.serviceRef); }, 600);
         return '已登记。接下来发布价格版本。';
-      }) : node('p', { text: '只有当前组织的 admin 能登记服务。' }));
-    if (isAdmin()) attachSignals(sheet);
+      }) : node('p', { text: '登记服务需要组织的 admin，或由管理员在 User Hub 授予项目的登记权限。' }));
+    sheet.querySelector('[name=owner]')?.addEventListener('change', (e) => {
+      const ref = sheet.querySelector('[name=serviceRef]');
+      ref.placeholder = example(e.target.value); ref.closest('label').querySelector('small').textContent = refHint(e.target.value);
+    });
+    if (owners.length) attachSignals(sheet);
     if (!sheet.open) sheet.showModal();
   }
 
@@ -379,14 +406,16 @@
     if (sheet.dataset.ref === 'edit:' + ref && sheet.open) return;
     const s = services().find((x) => x.service_ref === ref);
     sheet.dataset.ref = 'edit:' + ref;
-    if (!s || !s.can_manage) {
+    if (!s || !manageable(s)) {
       sheet.replaceChildren(node('header', {}, node('h2', { id: 'sheet-title', text: '不能管理这个服务' }), closeButton()), node('p', { text: `${ref} 不在你可管理的服务里。` }));
       if (!sheet.open) sheet.showModal(); return;
     }
     const after = async (text) => { await reload(); delete sheet.dataset.ref; if (location.hash === '#publish/service/' + encodeURIComponent(ref)) openEditor(ref); return text; };
-    const params = { serviceRef: ref };
-    const [tone, label] = status(s), admin = isAdmin();
-    const deny = () => node('p', { class: 'muted', text: '只有签发组织的 admin 能修改。' });
+    const params = { serviceRef: ref }, org = s.owner_tenant_ref, query = { ownerTenantRef: access.owner(org) };
+    const [tone, label] = status(s), can = (stage) => access.can(stage, org, ref);
+    const deny = (stage) => node('p', { class: 'muted', text: stage === 'details'
+      ? (access.role(org) === 'admin' ? `先在 User Hub 把当前组织切换到 ${ownerName(org)}，才能修改这一项。` : '只有签发组织的 admin 能修改。')
+      : access.role(org) === 'operator' && ref.split('/').length === 3 ? `需要签发组织的 admin，或项目授权 catalog/${ref.split('/').slice(0, 2).join('/')}/${stage}（operator）。` : '只有签发组织的 admin 能修改。' });
 
     // Price: one fixed amount and/or metered rows, as the pricing mode requires.
     const compRows = node('tbody', {});
@@ -419,47 +448,47 @@
       node('nav', { class: 'edit-steps', 'aria-label': '发布步骤' }, ['基本信息', '价格', '依赖', '接口操作', '发布'].map((t, i) => node('a', { href: '#edit-' + i, on: { click: (e) => { e.preventDefault(); sheet.querySelector('#edit-' + i)?.scrollIntoView({ behavior: 'smooth' }); } } }, `${i + 1}. ${t}`))),
 
       node('h3', { id: 'edit-0', text: '1. 基本信息' }),
-      admin ? form([
+      can('details') ? form([
         ['name', '名称', { value: s.name || '' }],
         ['description', '说明', { area: true, wide: true, value: s.description || '' }],
         ['endpointRef', '交付端点', { wide: true, value: s.endpoint_ref || '' }],
         ['pricingMode', '计价模式', { options: mode, value: s.pricing_mode }],
         ['lifecycle', '保存后状态', { options: [['paused', '已暂停'], ['retired', '已下架']], value: s.lifecycle === 'retired' ? 'retired' : 'paused', hint: '修改信息会让服务先暂停（或下架）；改完后在第 5 步重新发布。' }],
-      ], '保存', async (v) => { await catalogApi('updateService', { params, body: v }); return after('已保存，服务处于' + (lifecycles[v.lifecycle] || v.lifecycle) + '状态。'); }) : deny(),
+      ], '保存', async (v) => { await catalogApi('updateService', { params, body: v }); return after('已保存，服务处于' + (lifecycles[v.lifecycle] || v.lifecycle) + '状态。'); }) : deny('details'),
 
       node('h3', { id: 'edit-1', text: '2. 价格版本' }),
-      s.price ? node('p', { class: 'note', text: `当前 v${s.price.version} · ${when(s.price.effective_at)} 生效` + (s.price.fixed_amount_minor != null ? ` · 固定价 ${yuan(s.price.fixed_amount_minor)}` : '') + ((s.price.components || []).length ? ` · ${(s.price.components || []).length} 个计量项` : '') }) : null,
-      admin ? form([
+      s.price ? node('p', { class: 'note', text: `当前 v${s.price.version} · ${when(s.price.effective_at)} 生效` + (s.price.fixed_amount_minor != null ? ` · 固定价 ${yuan(s.price.fixed_amount_minor)}` : '') + ((s.price.components || []).length ? ` · ${(s.price.components || []).length} 个计量项` : '') }) : '',
+      can('price') ? form([
         ...(s.pricing_mode === 'metered' ? [] : [['fixed', '固定价（元）', { placeholder: s.pricing_mode === 'fixed' ? '免费软件填 0' : '例如 99.00', value: s.price?.fixed_amount_minor != null ? (Number(s.price.fixed_amount_minor) / 100).toFixed(2) : '' }]]),
         ['sourceRef', '价格来源', { value: `catalog/${ref}/${today}`, wide: true, hint: '说明这版价格的依据，例如定价文档或审批编号。' }],
       ], '发布新价格版本', async (v) => {
         const components = [...compRows.children].map((tr) => Object.fromEntries([...tr.querySelectorAll('input')].map((i) => [i.name, i.value.trim()]))).filter((c) => c.meter_code || c.amount)
           .map((c) => { if (!/^[a-z][a-z0-9_]{1,63}$/.test(c.meter_code) || !c.display_unit || !(Number(c.bundle_quantity) > 0)) throw local('每个计量项都要填计量接口（小写字母开头，只含小写字母、数字和下划线）、显示单位和正数的每包数量。'); return { meter_code: c.meter_code, display_unit: c.display_unit, bundle_quantity: Number(c.bundle_quantity), amount_minor: toMinor(c.amount) }; });
         const body = { sourceRef: v.sourceRef, components, fixedAmountMinor: v.fixed ? toMinor(v.fixed) : null };
-        await catalogApi('publishServicePrice', { params, body });
+        await catalogApi('publishServicePrice', { params, query, body });
         return after('新价格版本已发布，只对之后的订单生效。');
-      }, [compTable]) : deny(),
+      }, [compTable]) : deny('price'),
 
       node('h3', { id: 'edit-2', text: '3. 依赖' }),
-      admin ? form([
+      can('details') ? form([
         ['dependencyServiceRef', '依赖的服务', { options: others.map((x) => [x.service_ref, `${x.name || x.service_ref}（${x.service_ref}）`]) }],
         ['relationship', '关系', { options: [['requires', 'requires · 必需，计入报价'], ['bundles', 'bundles · 捆绑，计入报价'], ['recommends', 'recommends · 推荐，不计入']] }],
-      ], '声明依赖', async (v) => { await catalogApi('putServiceDependency', { params, body: v }); return after('依赖已声明。开通时 requires / bundles 的服务一起冻结价格。'); }) : deny(),
+      ], '声明依赖', async (v) => { await catalogApi('putServiceDependency', { params, body: v }); return after('依赖已声明。开通时 requires / bundles 的服务一起冻结价格。'); }) : deny('details'),
 
       node('h3', { id: 'edit-3', text: '4. 接口操作' }),
-      admin ? form([['source', '完整契约地址（可选）', { wide: true, placeholder: 'https://…/openapi.yaml', value: s.interface_source || '' }]], '保存接口操作', async (v) => {
+      can('interfaces') ? form([['source', '完整契约地址（可选）', { wide: true, placeholder: 'https://…/openapi.yaml', value: s.interface_source || '' }]], '保存接口操作', async (v) => {
         const interfaces = [...opRows.children].map((tr) => ({ method: tr.querySelector('select').value, path: tr.querySelector('[name=path]').value.trim(), summary: tr.querySelector('[name=summary]').value.trim() }))
           .filter((o) => o.path).map((o) => { if (!/^\/[A-Za-z0-9._~{}:/-]{0,255}$/.test(o.path)) throw local(`路径 ${o.path} 不合格：须以 / 开头，只含字母、数字和 . _ ~ { } : / -。`); return o.summary ? o : { method: o.method, path: o.path }; });
         if (v.source && !/^https:\/\/\S+$/.test(v.source)) throw local('契约地址须以 https:// 开头。');
-        await catalogApi('setServiceInterfaces', { params, body: { interfaces, source: v.source } });
+        await catalogApi('setServiceInterfaces', { params, query, body: { interfaces, source: v.source } });
         return after(`已保存 ${interfaces.length} 个接口操作。`);
       }, [node('div', { class: 'card table-card' }, node('table', { class: 'edit-table' }, node('thead', {}, node('tr', {}, ['方法', '路径', '说明', ''].map((h) => node('th', { text: h })))), opRows)),
-        node('button', { type: 'button', class: 'sm', on: { click: () => addOp() } }, '＋ 接口操作')]) : deny(),
+        node('button', { type: 'button', class: 'sm', on: { click: () => addOp() } }, '＋ 接口操作')]) : deny('interfaces'),
 
       node('h3', { id: 'edit-4', text: '5. 发布' }),
       node('p', { class: 'note', text: '发布时服务端核对价格与计价模式一致，并检查交付端点健康；通过后服务出现在其他组织的目录里，可以开通。' }),
-      admin ? form([['namespace', '工作负载命名空间', { hint: '原生工作负载请填写部署时的命名空间，其余服务留空。' }]], s.lifecycle === 'published' ? '重新发布' : '健康校验并发布', async (v) => { await catalogApi('publishService', { params, body: v.namespace ? { namespace: v.namespace } : {} }); return after('已发布。'); }) : deny());
-    if (admin) attachSignals(sheet, opRows, s.pricing_mode);
+      can('publish') ? form([['namespace', '工作负载命名空间', { hint: '原生工作负载请填写部署时的命名空间，其余服务留空。' }]], s.lifecycle === 'published' ? '重新发布' : '健康校验并发布', async (v) => { await catalogApi('publishService', { params, query, body: v.namespace ? { namespace: v.namespace } : {} }); return after('已发布。'); }) : deny('publish'));
+    if (can('interfaces')) attachSignals(sheet, opRows, s.pricing_mode);
     if (!sheet.open) { sheet.showModal(); sheet.scrollTop = 0; }
   }
 
