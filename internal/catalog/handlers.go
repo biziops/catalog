@@ -294,7 +294,7 @@ func (s *Server) publishPrice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source, _, e1 := o.str("sourceRef", true, false, trimmedLength(1, 500))
-	fixed, e2 := o.integer("fixedAmountMinor", true, 1, 1<<53)
+	fixed, e2 := o.integer("fixedAmountMinor", true, 0, 1<<53)
 	rawComponents, e3 := o.raw("components", false)
 	if e := first(e1, e2, e3, o.done()); e != nil {
 		reply(w, e)
@@ -466,12 +466,20 @@ func (s *Server) publishService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o, e := readObject(r, true)
-	if e == nil {
-		e = o.done()
-	}
 	if e != nil {
 		reply(w, e)
 		return
+	}
+	ns, hasWorkload, e := o.str("namespace", false, false, checker(workloadNS, "invalid namespace"))
+	if e := first(e, o.done()); e != nil {
+		reply(w, e)
+		return
+	}
+	if hasWorkload {
+		if e := s.recordWorkloadHealth(r, ctx, ref, ns); e != nil {
+			reply(w, e)
+			return
+		}
 	}
 	p := map[string]any{"p_actor": ctx.UserID, "p_tenants": []string{ctx.ActiveTenantRef}, "p_service_ref": ref, "p_lifecycle": "published"}
 	status, data := s.rpc(r, true, "billing_service_publish", p)

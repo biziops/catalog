@@ -87,7 +87,7 @@ paths:
     post:
       operationId: queryServiceDatabase
       tags: [publishing]
-      summary: Execute one SQL statement as the registered service database role
+      summary: Execute one SQL statement on service tables under the registered service role. Studio administration is unavailable.
       description: Use only after the service database is ready. Writes may commit. Check state before repeating a failed request.
       x-frontend: {called: false, reason: Native database access.}
       requestBody:
@@ -597,7 +597,7 @@ paths:
     post:
       operationId: publishServicePrice
       tags: [publishing]
-      summary: Publish an immutable price version (fixed amount and/or metered components)
+      summary: Publish a price version. For free fixed-price software set fixedAmountMinor to 0 and components to []
       description: Billing checks that the version matches the service's pricing mode.
       parameters:
       - name: ownerTenantRef
@@ -616,7 +616,7 @@ paths:
               required: [sourceRef]
               properties:
                 sourceRef: {type: string, minLength: 1, maxLength: 500, pattern: '\S'}
-                fixedAmountMinor: {type: [integer, 'null'], minimum: 1, maximum: 9007199254740992}
+                fixedAmountMinor: {type: [integer, 'null'], minimum: 0, maximum: 9007199254740992}
                 components:
                   type: array
                   maxItems: 100
@@ -678,7 +678,7 @@ paths:
     post:
       operationId: publishService
       tags: [publishing]
-      summary: Publish the service after billing checks its price and provider health
+      summary: Publish a priced service. Pass namespace to verify its native workload and service binding before publication
       parameters:
       - name: ownerTenantRef
         in: query
@@ -690,7 +690,11 @@ paths:
         required: false
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/Empty'}
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                namespace: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
       responses:
         '200': {$ref: '#/components/responses/Relayed'}
         '400': {$ref: '#/components/responses/BadRequest'}

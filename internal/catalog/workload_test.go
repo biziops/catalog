@@ -117,3 +117,42 @@ func TestScalePreservesHistory(t *testing.T) {
 		obj = next
 	}
 }
+
+func TestPublicationHealthRequiresCurrentReplicaAndService(t *testing.T) {
+	ref := "acme/search/api"
+	name := catalogWorkloadName(ref)
+	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080}
+	live := func(kind string) *workloadLive {
+		var item workloadLive
+		raw, _ := json.Marshal(workloadManifest(kind, "acme-default", ref, name, rev, nil, workloadRevision{}))
+		if err := json.Unmarshal(raw, &item); err != nil {
+			t.Fatal(err)
+		}
+		return &item
+	}
+	dep, svc := live("Deployment"), live("Service")
+	dep.Metadata.Generation = 3
+	dep.Status.ObservedGeneration = 3
+	dep.Status.Replicas = 1
+	dep.Status.UpdatedReplicas = 1
+	dep.Status.ReadyReplicas = 1
+	dep.Status.AvailableReplicas = 1
+	if got, e := publishableRevision(dep, svc, name, ref); e != nil || got != rev {
+		t.Fatal(got, e)
+	}
+	if _, e := publishableRevision(dep, nil, name, ref); e == nil {
+		t.Fatal("missing service")
+	}
+	if _, e := publishableRevision(dep, svc, name, "other/demo/api"); e == nil {
+		t.Fatal("foreign revision")
+	}
+	dep.Status.ReadyReplicas = 0
+	if _, e := publishableRevision(dep, svc, name, ref); e == nil {
+		t.Fatal("unready")
+	}
+	dep.Status.ReadyReplicas = 1
+	dep.Status.ObservedGeneration = 2
+	if _, e := publishableRevision(dep, svc, name, ref); e == nil {
+		t.Fatal("stale")
+	}
+}

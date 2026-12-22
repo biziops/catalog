@@ -38,6 +38,7 @@ type workloadLive struct {
 		Name, Namespace, ResourceVersion string
 		Annotations                      map[string]string
 		Generation                       int64
+		DeletionTimestamp                *string
 	}
 	Spec struct {
 		Replicas *int64
@@ -57,7 +58,7 @@ type workloadLive struct {
 			}
 		}
 	}
-	Status struct{ ObservedGeneration, AvailableReplicas, UpdatedReplicas, Replicas int64 }
+	Status struct{ ObservedGeneration, ReadyReplicas, AvailableReplicas, UpdatedReplicas, Replicas int64 }
 }
 
 func (s *Server) workloadRoutes() []route {
@@ -249,7 +250,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			reply(w, e)
 			return
 		}
-		name := fmt.Sprintf("catalog-%x", sha256.Sum256([]byte(ref)))[:32]
+		name := catalogWorkloadName(ref)
 		if runtime == "managed" {
 			s.managedWorkload(w, r, action, owner, ref, name, expected, revision, ttl, public, probe)
 			return
@@ -626,4 +627,48 @@ func scaleManifest(dep *workloadLive, ref string, current workloadRevision, paus
 	obj := workloadManifest("Deployment", dep.Metadata.Namespace, ref, dep.Metadata.Name, current, dep, previous)
 	obj["spec"].(workloadObject)["replicas"] = target
 	return obj, nil
+}
+
+func catalogWorkloadName(ref string) string {
+	return fmt.Sprintf("catalog-%x", sha256.Sum256([]byte(ref)))[:32]
+}
+
+func publishableRevision(dep, svc *workloadLive, name, ref string) (workloadRevision, *apiError) {
+	if dep == nil || dep.Metadata.DeletionTimestamp != nil || !exposableService(svc, name) || svc.Metadata.DeletionTimestamp != nil || dep.Spec.Replicas == nil || *dep.Spec.Replicas != 1 {
+		return workloadRevision{}, fail(409, "service binding or deployment unavailable")
+	}
+	status := dep.Status
+	if dep.Metadata.Generation <= 0 || status.ObservedGeneration != dep.Metadata.Generation || status.UpdatedReplicas != 1 || status.ReadyReplicas != 1 || status.AvailableReplicas != 1 || status.Replicas != 1 {
+		return workloadRevision{}, fail(409, "workload rollout not ready")
+	}
+	return workloadCurrent(dep, ref)
+}
+
+func (s *Server) recordWorkloadHealth(r *http.Request, ctx identityContext, ref, ns string) *apiError {
+	owner := ctx.ActiveTenantRef
+	if _, e := s.authorizeStage(r, ctx, owner, ref, "workload"); e != nil {
+		return e
+	}
+	if e := s.registeredOwner(r, ctx, owner, ref); e != nil {
+		return e
+	}
+	name := catalogWorkloadName(ref)
+	dep, e := s.workloadRead(r, owner, ns, ref, name, "deployment")
+	if e != nil {
+		return e
+	}
+	svc, e := s.workloadRead(r, owner, ns, ref, name, "service")
+	if e != nil {
+		return e
+	}
+	revision, e := publishableRevision(dep, svc, name, ref)
+	if e != nil {
+		return e
+	}
+	payload := merge(serviceManagement(ctx), map[string]any{"p_service_ref": ref, "p_namespace": ns, "p_workload": name, "p_image": revision.Image, "p_generation": dep.Metadata.Generation})
+	code, _ := s.rpc(r, true, "billing_service_workload_health", payload)
+	if code != 200 {
+		return fail(502, "billing did not accept workload evidence")
+	}
+	return nil
 }
