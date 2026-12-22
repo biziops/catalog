@@ -83,6 +83,60 @@ paths:
         '200': {description: Ready}
         '202': {description: Requested. Check runtime before deploying.}
         default: {description: Invalid request or authorization missing}
+  /catalog/v1/runtime/database/query:
+    post:
+      operationId: queryServiceDatabase
+      tags: [publishing]
+      summary: Execute one SQL statement as the registered service database role
+      description: Use only after the service database is ready. Writes may commit. Check state before repeating a failed request.
+      x-frontend: {called: false, reason: Native database access.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, query]
+              properties:
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                query: {type: string, minLength: 1, maxLength: 16384, pattern: '^[^\x00]*[^\s\x00][^\x00]*$', description: One SQL statement up to 16384 UTF-8 bytes.}
+      responses:
+        '200':
+          description: Statement result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [columns, rows, rowCount, truncated]
+                properties:
+                  columns: {type: array, items: {type: string}}
+                  rows: {type: array, items: {type: array, items: {}}}
+                  rowCount: {type: integer}
+                  truncated: {type: boolean}
+        default: {description: Invalid request or unavailable database execution}
+  /catalog/v1/runtime/database:
+    post:
+      operationId: ensureServiceDatabase
+      tags: [publishing]
+      summary: Request or check the shared PostgreSQL database for your registered service
+      description: Use the verified organization and service reference. This request can allocate billable storage. Repeat with the same size to check readiness. No credentials are returned.
+      x-frontend: {called: false, reason: Native service provisioning.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, storageGiB]
+              properties:
+                serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+                storageGiB: {type: integer, minimum: 1, maximum: 1024}
+      responses:
+        '200': {description: Existing instance. Check ready and phase before use.}
+        '202': {description: Request submitted. Repeat with the same service and size to check readiness.}
+        default: {description: Request rejected or database provider unavailable}
   /catalog/v1/workloads/deploy:
     post:
       operationId: deployWorkload

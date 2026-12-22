@@ -35,6 +35,9 @@ func TestCatalogMCP(t *testing.T) {
 		{"own", "initialize", `{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}`, "biziops-catalog", 200},
 		{"own", "tools/call", `{"name":"oas_updateService","arguments":{"path":{"serviceRef":"verified-org/team/demo.v1"}}}`, "error", 200},
 		{"own", "tools/list", "{}", "oas_getWorkloadStatus", 200},
+		{"own", "tools/list", "{}", "oas_ensureServiceDatabase", 200},
+		{"own", "tools/list", "{}", "oas_queryServiceDatabase", 200},
+		{"own", "tools/call", `{"name":"oas_ensureServiceDatabase","arguments":{"serviceRef":"verified-org/demo","storageGiB":1,"role":"admin"}}`, "error", 200},
 		{"own", "tools/call", `{"name":"oas_getContext","arguments":{}}`, "verified-org", 200},
 		{"own", "tools/call", `{"name":"oas_getContext","arguments":{"tenant":"admin"}}`, "error", 200},
 	} {
