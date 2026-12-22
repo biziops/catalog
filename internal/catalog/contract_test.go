@@ -63,6 +63,8 @@ func TestUndeclaredFieldsNeverReachBilling(t *testing.T) {
 		{"POST", "/catalog/v1/services/current%2Fdemo/prices", `{"sourceRef":"s","fixedAmountMinor":1.5}`},
 		{"POST", "/catalog/v1/services/current%2Fdemo/prices", `{"sourceRef":"s","components":[{"meter_code":"Calls","display_unit":"call","bundle_quantity":1,"amount_minor":1}]}`},
 		{"POST", "/catalog/v1/services/current%2Fdemo/dependencies", `{"dependencyServiceRef":"current/demo"}`},
+		{"POST", "/catalog/v1/services/current%2Fdemo/dependencies", `{"dependencyServiceRef":"current/demo","relationship":"requires"}`},
+		{"POST", "/catalog/v1/services/current%2Fdemo/dependencies", `{"dependencyServiceRef":"current/demo","relationship":"bundles"}`},
 		{"POST", "/catalog/v1/quotes", `{"accountId":"00000000-0000-4000-8000-0000000000b1","serviceRef":"demo","scopeHash":"h","expiresAt":"2026-12-31T00:00:00Z","idempotencyKey":"key 1234\n5"}`},
 		{"POST", "/catalog/v1/services/X/publish", `{}`},
 		{"POST", "/catalog/v1/quotes", `{"accountId":"nope","serviceRef":"demo","scopeHash":"h","expiresAt":"2026-12-31T00:00:00Z","idempotencyKey":"key-12345"}`},

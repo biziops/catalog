@@ -371,6 +371,10 @@ func (s *Server) putDependency(w http.ResponseWriter, r *http.Request) {
 		reply(w, e)
 		return
 	}
+	if dependency == ref {
+		reply(w, invalid("a service cannot depend on itself"))
+		return
+	}
 	p := merge(serviceManagement(ctx), map[string]any{"p_service_ref": ref, "p_dependency_service_ref": dependency, "p_relationship": relationship})
 	status, data := s.rpc(r, true, "billing_service_dependency_put", p)
 	relay(w, status, data, false)
