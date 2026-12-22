@@ -68,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 	for _, rt := range routes {
 		mux.HandleFunc(rt.Method+" "+rt.Path, rt.handler)
 	}
+	s.mountMCP(mux, routes)
 	fallback := methodFallback(routes)
 	mux.HandleFunc("/catalog/v1/", fallback)
 	mux.HandleFunc("/healthz", fallback)
@@ -127,6 +128,9 @@ func security(next http.Handler, allowedOrigins []string) http.Handler {
 // Errors carry the status the BFF answers with: 401 for a missing or rejected session,
 // 403 when the session has no active organization, 502/503 when an upstream fails.
 func (s *Server) identity(r *http.Request) (identityContext, *apiError) {
+	if id, ok := r.Context().Value(mcpCaller{}).(verifiedCaller); ok {
+		return id.identityContext, nil
+	}
 	bearer := r.Header.Get("Authorization")
 	if !strings.HasPrefix(bearer, "Bearer ") || strings.TrimSpace(strings.TrimPrefix(bearer, "Bearer ")) == "" {
 		return identityContext{}, fail(401, "authentication required")
