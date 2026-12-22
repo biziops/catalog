@@ -17,12 +17,17 @@ const workloadPrevious = "catalog.re8ch.com/previous"
 var workloadNS = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 var workloadImage = regexp.MustCompile(`^registry\.re8ch\.com/[a-z0-9][a-z0-9._-]*/([a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*)@sha256:[a-f0-9]{64}$`)
 
+var sharedImage = regexp.MustCompile(`^workload-images\.service\.re8ch\.com/re8ch/workloads/([a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*)@sha256:[a-f0-9]{64}$`)
+
 type workloadRevision struct {
 	Image string `json:"image"`
 	Port  int64  `json:"port"`
 }
 
 func (v workloadRevision) valid(ref string) bool {
+	if m := sharedImage.FindStringSubmatch(v.Image); len(m) == 2 {
+		return m[1] == ref && v.Port >= 1024 && v.Port <= 65535
+	}
 	m := workloadImage.FindStringSubmatch(v.Image)
 	_, path, ok := strings.Cut(ref, "/")
 	return ok && len(m) == 2 && m[1] == path && v.Port >= 1024 && v.Port <= 65535
@@ -173,7 +178,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			}
 			revision = workloadRevision{image, *port}
 			if !revision.valid(ref) {
-				if workloadImage.MatchString(image) {
+				if workloadImage.MatchString(image) || sharedImage.MatchString(image) {
 					reply(w, fail(http.StatusConflict, "image does not belong to the requested service"))
 				} else {
 					reply(w, invalid("image must match project/service and digest"))
@@ -207,25 +212,8 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			reply(w, e)
 			return
 		}
-		code, data := s.rpc(r, false, "billing_services_list", actorPayload(ctx))
-		var catalog struct {
-			Items []struct {
-				Ref   string `json:"service_ref"`
-				Owner string `json:"owner_tenant_ref"`
-			}
-		}
-		if code != 200 || json.Unmarshal(data, &catalog) != nil {
-			reply(w, fail(502, "service lookup failed"))
-			return
-		}
-		found := false
-		for _, item := range catalog.Items {
-			if item.Ref == ref && item.Owner == owner {
-				found = true
-			}
-		}
-		if !found {
-			reply(w, fail(404, "registered service not found"))
+		if e := s.registeredOwner(r, ctx, owner, ref); e != nil {
+			reply(w, e)
 			return
 		}
 		name := fmt.Sprintf("catalog-%x", sha256.Sum256([]byte(ref)))[:32]
@@ -396,6 +384,10 @@ func (s *Server) managedWorkload(w http.ResponseWriter, r *http.Request, action,
 			return
 		}
 	}
+	if sharedImage.MatchString(rev.Image) {
+		reply(w, fail(409, "shared image projection requires the native default namespace"))
+		return
+	}
 	claim := managedClaim(owner, ref, name, rev, current, ttl, public)
 	plan, e := s.tenantTool(r, owner, ref, "tenant_claim_plan", workloadObject{"claim": claim})
 	if e != nil {
@@ -427,4 +419,27 @@ func (s *Server) managedWorkload(w http.ResponseWriter, r *http.Request, action,
 	resp["namespace"] = live.Metadata.Namespace
 	resp["revision"] = confirmed
 	write(w, 202, resp)
+}
+
+func (s *Server) registeredOwner(r *http.Request, ctx identityContext, owner, ref string) *apiError {
+	code, data := s.rpc(r, false, "billing_services_list", actorPayload(ctx))
+	var catalog struct {
+		Items []struct {
+			Ref   string `json:"service_ref"`
+			Owner string `json:"owner_tenant_ref"`
+		}
+	}
+	if code != 200 || json.Unmarshal(data, &catalog) != nil {
+		return fail(502, "service lookup failed")
+	}
+	found := false
+	for _, item := range catalog.Items {
+		if item.Ref == ref && item.Owner == owner {
+			found = true
+		}
+	}
+	if !found {
+		return fail(404, "registered service not found")
+	}
+	return nil
 }
