@@ -271,6 +271,7 @@ paths:
                     runtime: {enum: [managed]}
                   not: {required: [namespace]}
               properties:
+                probePublic: {type: boolean, default: false, description: "Return publicProbe state, HTTP status and SHA-256 of the anonymous HTTPS root response up to 1 MiB. Only the canonical observed endpoint is eligible. Redirects are not followed."}
                 runtime: {type: string, enum: [native, managed], default: native}
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
                 namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
