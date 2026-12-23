@@ -62,6 +62,7 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 	}
 	var files map[string]string
 	var credential string
+	var gitSource workloadObject
 	stages := []string{"build"}
 	if r.Method == "POST" {
 		o, e := readObject(r, false)
@@ -72,7 +73,15 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 		var e1, e2, e3 *apiError
 		ref, _, e1 = o.str("serviceRef", true, false, checkServiceRef)
 		credential, _, e2 = o.str("credentialRef", false, false, length(1, 256))
-		files, e3 = sourceTree(o)
+		if raw, exists := o.take("externalInputs"); exists {
+			context, _, ce := o.str("context", true, false, checker(gitLocation, "GitHub HTTPS source required"))
+			revision, _, re := o.str("revision", true, false, checker(gitSHA, "commit required"))
+			items, ie := externalInputs(raw, ctx.ActiveTenantRef, true)
+			e3 = first(ce, re, ie)
+			gitSource = workloadObject{"context": context, "revision": revision, "externalInputs": items}
+		} else {
+			files, e3 = sourceTree(o)
+		}
 		if err := first(e1, e2, e3, o.done()); err != nil {
 			reply(w, err)
 			return
@@ -99,7 +108,7 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 	repo := parts[1] + "/" + parts[2]
 	var data map[string]any
 	var err *apiError
-	if files != nil {
+	if files != nil || gitSource != nil {
 		if r.URL.Path == "/catalog/v1/builds/authorize" {
 			if parts[0] != active {
 				reply(w, fail(403, "select service owner organization"))
@@ -115,10 +124,20 @@ func (s *Server) build(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")
+			if gitSource != nil {
+				if err := gitPayload(payload, gitSource); err != nil {
+					reply(w, err)
+					return
+				}
+			}
 			write(w, 200, payload)
 			return
 		}
 		input := workloadObject{"serviceRef": ref, "files": files}
+		if gitSource != nil {
+			input = gitSource
+			input["serviceRef"] = ref
+		}
 		if credential != "" {
 			input["credentialRef"] = credential
 		}
@@ -182,7 +201,11 @@ func (s *Server) submitInline(r *http.Request, input workloadObject) (workloadOb
 	if len(raw) > 131072 {
 		return nil, invalid("encoded source too large")
 	}
-	req, err := http.NewRequestWithContext(r.Context(), "POST", workerURL, bytes.NewReader(raw))
+	endpoint := workerURL
+	if input["externalInputs"] != nil {
+		endpoint += "/with-inputs"
+	}
+	req, err := http.NewRequestWithContext(r.Context(), "POST", endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return nil, fail(503, "worker unavailable")
 	}
