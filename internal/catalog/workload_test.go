@@ -156,3 +156,36 @@ func TestPublicationHealthRequiresCurrentReplicaAndService(t *testing.T) {
 		t.Fatal("stale")
 	}
 }
+
+func TestScopedInputPreview(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	image := "registry.re8ch.com/acme/search/api@" + digest
+	result := workloadObject{"applied": false, "namespace": "acme-default", "tenantRef": "acme"}
+	plan := workloadObject{"authorized": false, "workload": "acme-default/catalog-abc", "revision": digest, "templateSha256": strings.Repeat("b", 64), "inputs": "do-not-forward"}
+	check := func() bool {
+		summary, ok := checkedInputPlan(result, plan, "acme", "acme-default", "catalog-abc", image)
+		if _, leaked := summary["inputs"]; leaked {
+			t.Fatal("unexpected executor data")
+		}
+		return ok
+	}
+	if !check() {
+		t.Fatal("rejected matching plan")
+	}
+	for _, v := range []workloadObject{result, plan} {
+		for k, old := range v {
+			if k == "inputs" {
+				continue
+			}
+			v[k] = true
+			if check() {
+				t.Errorf("accepted mismatch for %s", k)
+			}
+			delete(v, k)
+			if check() {
+				t.Errorf("accepted missing %s", k)
+			}
+			v[k] = old
+		}
+	}
+}

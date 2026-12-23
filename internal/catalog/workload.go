@@ -207,6 +207,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			}
 		}
 		var revision workloadRevision
+		var previewInputs bool
 		if action == "deploy" || action == "update" {
 			image, _, c := obj.str("image", true, false, length(1, 512))
 			port, d := obj.integer("port", false, 1024, 65535)
@@ -223,6 +224,11 @@ func (s *Server) workload(action string) http.HandlerFunc {
 				}
 				if runtime == "managed" {
 					reply(w, invalid("native versioned inputs required"))
+					return
+				}
+				previewInputs, _, err = obj.boolean("previewInputs", false)
+				if err != nil {
+					reply(w, err)
 					return
 				}
 				encoded, _ := json.Marshal(items)
@@ -396,11 +402,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		if svc == nil {
 			objects = append(objects, workloadManifest("Service", ns, ref, name, revision, nil, workloadRevision{}))
 		}
-		if revision != current {
-			if e := s.bindPull(r, owner, ref, ns, revision.Image); e != nil {
-				reply(w, e)
-				return
-			}
+		if revision != current || previewInputs {
 			objects = append(objects, workloadManifest("Deployment", ns, ref, name, revision, dep, current))
 		}
 		var inputs []workloadObject
@@ -420,10 +422,27 @@ func (s *Server) workload(action string) http.HandlerFunc {
 					return
 				}
 				plan, _ := preview["inputPlan"].(workloadObject)
-				if plan["workload"] != ns+"/"+name || preview["applied"] != false {
+				summary, valid := checkedInputPlan(preview, plan, owner, ns, name, revision.Image)
+				if !valid {
 					reply(w, fail(409, "versioned workload inputs unavailable"))
 					return
 				}
+				if previewInputs {
+					response["inputPlan"] = summary
+					response["applied"] = false
+					write(w, 200, response)
+					return
+				}
+			}
+		}
+		if previewInputs {
+			reply(w, fail(409, "missing input plan"))
+			return
+		}
+		if revision != current {
+			if e := s.bindPull(r, owner, ref, ns, revision.Image); e != nil {
+				reply(w, e)
+				return
 			}
 		}
 		for _, manifest := range objects {
@@ -724,4 +743,13 @@ func (s *Server) recordWorkloadHealth(r *http.Request, ctx identityContext, ref,
 		return fail(502, "billing did not accept workload evidence")
 	}
 	return nil
+}
+
+func checkedInputPlan(result, plan workloadObject, owner, ns, name, image string) (workloadObject, bool) {
+	_, digest, ok := strings.Cut(image, "@")
+	hash, _ := plan["templateSha256"].(string)
+	if !ok || result["tenantRef"] != owner || result["namespace"] != ns || result["applied"] != false || plan["authorized"] != false || plan["workload"] != ns+"/"+name || plan["revision"] != digest || !fileSHA.MatchString(hash) {
+		return nil, false
+	}
+	return workloadObject{"templateSha256": hash, "revision": digest, "workload": ns + "/" + name, "authorized": false}, true
 }
