@@ -217,7 +217,11 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			revision = workloadRevision{image, *port, ""}
 			if raw, ok := obj.take("externalInputs"); ok {
 				items, ie := externalInputs(raw, ctx.ActiveTenantRef, false)
-				if ie != nil || runtime == "managed" {
+				if ie != nil {
+					reply(w, ie)
+					return
+				}
+				if runtime == "managed" {
 					reply(w, invalid("native versioned inputs required"))
 					return
 				}

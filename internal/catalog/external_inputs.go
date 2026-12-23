@@ -29,12 +29,15 @@ func externalInputs(raw []byte, tenant string, build bool) ([]workloadObject, *a
 		target, _ := item["target"].(string)
 		v, _ := item["version"].(string)
 		b, _ := item["bindingRef"].(string)
-		if len(target) > 240 || !bindingPath.MatchString(target) || !inputVersion.MatchString(v) || !ref.MatchString(b) {
+		if len(target) > 240 || !bindingPath.MatchString(target) || !inputVersion.MatchString(v) || !regexp.MustCompile("^binding://[a-z0-9-]+/provider/[a-f0-9]{32}$").MatchString(b) {
 			return nil, bad
+		}
+		if !ref.MatchString(b) {
+			return nil, fail(403, "tenant binding denied")
 		}
 		for _, p := range paths {
 			if strings.HasPrefix(p+"/", target+"/") || strings.HasPrefix(target+"/", p+"/") {
-				return nil, bad
+				return nil, fail(409, "input targets overlap")
 			}
 		}
 		paths = append(paths, target)
@@ -51,12 +54,12 @@ func externalInputs(raw []byte, tenant string, build bool) ([]workloadObject, *a
 			}
 			total += int(n)
 			if total > 1048576 {
-				return nil, bad
+				return nil, fail(409, "aggregate input budget exceeded")
 			}
 			if build {
 				for _, p := range strings.Split(strings.ToLower(target), "/") {
 					if p == "dockerfile" || p == "dockerfile.dockerignore" {
-						return nil, bad
+						return nil, fail(409, "source path protected")
 					}
 				}
 			}
