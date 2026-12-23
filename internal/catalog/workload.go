@@ -20,11 +20,17 @@ var workloadImage = regexp.MustCompile(`^registry\.re8ch\.com/[a-z0-9][a-z0-9._-
 var sharedImage = regexp.MustCompile(`^workload-images\.service\.re8ch\.com/re8ch/workloads/([a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*)@sha256:[a-f0-9]{64}$`)
 
 type workloadRevision struct {
-	Image string `json:"image"`
-	Port  int64  `json:"port"`
+	Image  string `json:"image"`
+	Port   int64  `json:"port"`
+	Inputs string `json:"inputRevision,omitempty"`
 }
 
 func (v workloadRevision) valid(ref string) bool {
+	if v.Inputs != "" {
+		if _, err := externalInputs([]byte(v.Inputs), strings.Split(ref, "/")[0], false); err != nil {
+			return false
+		}
+	}
 	if m := sharedImage.FindStringSubmatch(v.Image); len(m) == 2 {
 		return m[1] == ref && v.Port >= 1024 && v.Port <= 65535
 	}
@@ -105,7 +111,7 @@ func decodeWorkload(result workloadObject, owner, ns, ref, name string) (*worklo
 func workloadCurrent(live *workloadLive, ref string) (workloadRevision, *apiError) {
 	cs := live.Spec.Template.Spec.Containers
 	if len(cs) == 1 && cs[0].Name == "http" && len(cs[0].Ports) == 1 {
-		rev := workloadRevision{cs[0].Image, cs[0].Ports[0].ContainerPort}
+		rev := workloadRevision{cs[0].Image, cs[0].Ports[0].ContainerPort, live.Metadata.Annotations[inputAnnotation]}
 		if rev.valid(ref) {
 			return rev, nil
 		}
@@ -133,6 +139,10 @@ func workloadManifest(kind, ns, ref, name string, rev workloadRevision, live *wo
 		"securityContext": workloadObject{"allowPrivilegeEscalation": false, "capabilities": workloadObject{"drop": []string{"ALL"}}},
 		"resources":       workloadObject{"requests": workloadObject{"cpu": "10m", "memory": "32Mi"}, "limits": workloadObject{"cpu": "250m", "memory": "256Mi"}}}
 	pod := workloadObject{"imagePullSecrets": []any{workloadObject{"name": providerPullSecret}}, "automountServiceAccountToken": false, "securityContext": workloadObject{"runAsNonRoot": true, "seccompProfile": workloadObject{"type": "RuntimeDefault"}}, "containers": []any{container}}
+	if rev.Inputs != "" {
+		annotations[inputAnnotation] = rev.Inputs
+		pod["securityContext"].(workloadObject)["fsGroup"] = 65532
+	}
 	return workloadObject{"apiVersion": "apps/v1", "kind": kind, "metadata": meta, "spec": workloadObject{"replicas": 1, "selector": workloadObject{"matchLabels": labels}, "template": workloadObject{"metadata": workloadObject{"labels": labels}, "spec": pod}}}
 }
 
@@ -204,7 +214,16 @@ func (s *Server) workload(action string) http.HandlerFunc {
 				reply(w, invalid("immutable image and port required"))
 				return
 			}
-			revision = workloadRevision{image, *port}
+			revision = workloadRevision{image, *port, ""}
+			if raw, ok := obj.take("externalInputs"); ok {
+				items, ie := externalInputs(raw, ctx.ActiveTenantRef, false)
+				if ie != nil || runtime == "managed" {
+					reply(w, invalid("native versioned inputs required"))
+					return
+				}
+				encoded, _ := json.Marshal(items)
+				revision.Inputs = string(encoded)
+			}
 			if !revision.valid(ref) {
 				if workloadImage.MatchString(image) || sharedImage.MatchString(image) {
 					reply(w, fail(http.StatusConflict, "image does not belong to the requested service"))
@@ -275,6 +294,9 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		} else if action != "deploy" {
 			reply(w, fail(404, "deployment not found"))
 			return
+		}
+		if action == "update" && current.Inputs != "" && revision.Inputs == "" {
+			revision.Inputs = current.Inputs
 		}
 		if expected != "" && expected != current.Image {
 			reply(w, fail(409, "current image has changed"))
@@ -377,8 +399,35 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			}
 			objects = append(objects, workloadManifest("Deployment", ns, ref, name, revision, dep, current))
 		}
+		var inputs []workloadObject
+		if revision.Inputs != "" {
+			inputs, e = executorInputs(revision.Inputs, owner)
+			if e != nil {
+				reply(w, e)
+				return
+			}
+			for _, manifest := range objects {
+				if manifest["kind"] != "Deployment" {
+					continue
+				}
+				preview, pe := s.tenantTool(r, owner, ref, "tenant_kubernetes_apply", workloadObject{"namespace": ns, "object": manifest, "external_inputs": inputs, "apply": false})
+				if pe != nil {
+					reply(w, pe)
+					return
+				}
+				plan, _ := preview["inputPlan"].(workloadObject)
+				if plan["workload"] != ns+"/"+name || preview["applied"] != false {
+					reply(w, fail(409, "versioned workload inputs unavailable"))
+					return
+				}
+			}
+		}
 		for _, manifest := range objects {
-			result, e := s.tenantTool(r, owner, ref, "tenant_kubernetes_apply", workloadObject{"namespace": ns, "object": manifest, "apply": true})
+			args := workloadObject{"namespace": ns, "object": manifest, "apply": true}
+			if manifest["kind"] == "Deployment" && inputs != nil {
+				args["external_inputs"] = inputs
+			}
+			result, e := s.tenantTool(r, owner, ref, "tenant_kubernetes_apply", args)
 			if e != nil {
 				reply(w, e)
 				return

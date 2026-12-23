@@ -9,9 +9,9 @@ import (
 func TestWorkloadLifecycle(t *testing.T) {
 	ref := "acme/search/api"
 	ns, name := "acme-default", "catalog-demo"
-	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080}
-	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081}
-	if !v1.valid(ref) || v2.valid("acme/other/api") || (workloadRevision{"registry.re8ch.com/acme/search/api:latest", 8080}).valid(ref) {
+	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, ""}
+	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, ""}
+	if !v1.valid(ref) || v2.valid("acme/other/api") || (workloadRevision{"registry.re8ch.com/acme/search/api:latest", 8080, ""}).valid(ref) {
 		t.Fatal("digest binding")
 	}
 	svc := workloadManifest("Service", ns, ref, name, v1, nil, workloadRevision{})
@@ -66,8 +66,8 @@ func TestWorkloadReadFailsClosed(t *testing.T) {
 
 func TestManagedWorkloadRevision(t *testing.T) {
 	ref, name := "acme/search/api", "catalog-demo"
-	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080}
-	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081}
+	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, ""}
+	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, ""}
 	row := managedClaim("acme", ref, name, v2, v1, 600, true)
 	row["metadata"].(workloadObject)["namespace"] = "acme-default"
 	live, rev, e := decodeManaged(row, "acme", ref, name)
@@ -89,8 +89,8 @@ func TestManagedWorkloadRevision(t *testing.T) {
 
 func TestScalePreservesHistory(t *testing.T) {
 	ref := "acme/search/api"
-	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080}
-	prev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081}
+	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, ""}
+	prev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, ""}
 	obj := workloadManifest("Deployment", "acme-default", ref, "catalog-demo", rev, nil, prev)
 	for _, target := range []int{0, 1} {
 		raw, _ := json.Marshal(obj)
@@ -121,7 +121,7 @@ func TestScalePreservesHistory(t *testing.T) {
 func TestPublicationHealthRequiresCurrentReplicaAndService(t *testing.T) {
 	ref := "acme/search/api"
 	name := catalogWorkloadName(ref)
-	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080}
+	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, ""}
 	live := func(kind string) *workloadLive {
 		var item workloadLive
 		raw, _ := json.Marshal(workloadManifest(kind, "acme-default", ref, name, rev, nil, workloadRevision{}))

@@ -159,7 +159,7 @@ paths:
                 - required: [runtime, ttlSeconds]
                   properties:
                     runtime: {enum: [managed]}
-                  not: {required: [namespace]}
+                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}]}
               properties:
                 runtime: {type: string, enum: [native, managed], default: native}
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
@@ -167,6 +167,7 @@ paths:
                 public: {type: boolean, default: false}
                 namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
                 image: {$ref: '#/components/schemas/WorkloadImage'}
+                externalInputs: {$ref: '#/components/schemas/WorkloadInputs'}
                 port: {type: integer, minimum: 1024, maximum: 65535}
       responses:
         '202':
@@ -197,12 +198,13 @@ paths:
                 - required: [runtime]
                   properties:
                     runtime: {enum: [managed]}
-                  not: {required: [namespace]}
+                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}]}
               properties:
                 runtime: {type: string, enum: [native, managed], default: native}
                 serviceRef: {$ref: '#/components/schemas/ServiceRef'}
                 namespace: {type: string, minLength: 1, maxLength: 63, pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'}
                 image: {$ref: '#/components/schemas/WorkloadImage'}
+                externalInputs: {$ref: '#/components/schemas/WorkloadInputs'}
                 port: {type: integer, minimum: 1024, maximum: 65535}
                 expectedImage: {type: string, minLength: 1, maxLength: 512}
       responses:
@@ -396,8 +398,8 @@ paths:
     post:
       operationId: createBuild
       tags: [publishing]
-      summary: Upload text files and build a signed Harbor image
-      description: Requires source, build and image grants plus a Ready build-push registry. No Git checkout.
+      summary: Build a signed Harbor image from inline files or pinned Git
+      description: Requires source, build and image grants plus a Ready build-push registry. Use inline files or a pinned GitHub revision with versioned inputs and a dedicated registry.
       x-upstream: harbor-supply-chain POST /v1/catalog/builds
       x-frontend: {called: false, reason: Native client builds.}
       requestBody:
@@ -407,8 +409,16 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [serviceRef, files]
+              required: [serviceRef]
+              oneOf:
+                - required: [files]
+                  not: {anyOf: [{required: [context]}, {required: [revision]}, {required: [externalInputs]}]}
+                - required: [context, revision, externalInputs]
+                  not: {required: [files]}
               properties:
+                context: {type: string, format: uri}
+                revision: {type: string, pattern: '^[a-f0-9]{40}$'}
+                externalInputs: {$ref: '#/components/schemas/WorkloadInputs'}
                 serviceRef: {$ref: '#/components/schemas/BuildServiceRef'}
                 credentialRef: {type: string, minLength: 1, maxLength: 256, description: Opaque Harbor credential reference when several registries are available}
                 files:
@@ -430,7 +440,7 @@ paths:
       operationId: authorizeInlineBuild
       tags: [publishing]
       summary: Validate inline source and resolve the authorized worker inputs without submitting a build
-      description: Requires source, build and image grants plus a Ready build-push registry. No Git checkout.
+      description: Requires source, build and image grants plus a Ready build-push registry. Use inline files or a pinned GitHub revision with versioned inputs and a dedicated registry.
       x-upstream: service_instance_list
       x-frontend: {called: false, reason: Native client builds.}
       requestBody:
@@ -440,8 +450,16 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [serviceRef, files]
+              required: [serviceRef]
+              oneOf:
+                - required: [files]
+                  not: {anyOf: [{required: [context]}, {required: [revision]}, {required: [externalInputs]}]}
+                - required: [context, revision, externalInputs]
+                  not: {required: [files]}
               properties:
+                context: {type: string, format: uri}
+                revision: {type: string, pattern: '^[a-f0-9]{40}$'}
+                externalInputs: {$ref: '#/components/schemas/WorkloadInputs'}
                 serviceRef: {$ref: '#/components/schemas/BuildServiceRef'}
                 credentialRef: {type: string, minLength: 1, maxLength: 256, description: Opaque Harbor credential reference when several registries are available}
                 files:
@@ -967,6 +985,26 @@ components:
       required: true
       schema: {type: string, format: uuid, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'}
   schemas:
+    WorkloadInputs:
+      type: array
+      minItems: 1
+      maxItems: 16
+      items:
+        type: object
+        additionalProperties: false
+        required: [kind, bindingRef, target, version]
+        oneOf:
+          - properties: {kind: {enum: [secret]}}
+            not: {anyOf: [{required: [sha256]}, {required: [sizeBytes]}]}
+          - properties: {kind: {enum: [file, config]}}
+            required: [sizeBytes, sha256]
+        properties:
+          kind: {type: string, enum: [file, config, secret]}
+          bindingRef: {type: string, pattern: '^binding://[a-z0-9-]+/provider/[a-f0-9]{32}$'}
+          version: {type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$'}
+          target: {type: string, minLength: 1, maxLength: 240}
+          sizeBytes: {type: integer, minimum: 1, maximum: 1048576}
+          sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
     BuildServiceRef:
       type: string
       maxLength: 128
