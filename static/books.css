@@ -24,7 +24,7 @@ body.books{overflow:auto;background:var(--c-bg);color:var(--c-ink);font:15px/1.6
 .books .stats>div{min-width:0;padding:22px;border-right:1px solid var(--c-line)}
 .books .stats>div:first-child{background:var(--c-inverse);color:var(--c-inverse-ink)}
 .books .stats>div:first-child small{color:inherit;opacity:.75}
-.books strong{display:block;font-size:clamp(21px,2.4vw,31px);font-weight:600;letter-spacing:-.6px;overflow-wrap:anywhere;margin-top:10px}
+.books strong:not(re8ch-footer strong){display:block;font-size:clamp(21px,2.4vw,31px);font-weight:600;letter-spacing:-.6px;overflow-wrap:anywhere;margin-top:10px}
 .books .pair{grid-template-columns:1fr 1fr}
 .books .scroll,.books .empty{border:1px solid var(--c-line);border-radius:14px;background:var(--c-surface);overflow:auto}
 .books .empty{padding:48px 20px;text-align:center;color:var(--c-muted)}
