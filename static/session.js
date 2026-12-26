@@ -11,6 +11,18 @@
 // rotating it here would revoke User Hub's own session. An expired session is simply dropped.
 (() => {
   const KEY = 're8ch.catalog.access-token', SHARED = 're8ch.gotrue.session.v1', EVENT = 're8ch-gotrue-session';
+  // Navigator restores paths and queries, but drops hash-only routes on its root callback.
+  try {
+    const params = new URLSearchParams(location.search);
+    const pending = JSON.parse(sessionStorage.getItem('re8ch.sso.pending') || 'null');
+    if (pending?.state && pending.state === params.get('state') && !location.hash &&
+        (params.has('code') || params.has('error'))) {
+      const back = new URL(pending.back);
+      if (back.origin === location.origin && back.pathname === '/' && !back.search &&
+          /^#(services|subscriptions|orders|overview|flow|ledger|usage|publish|api|bifurcate)(\/|$)/.test(back.hash))
+        history.replaceState(null, '', location.pathname + location.search + back.hash);
+    }
+  } catch { /* Ignore invalid navigator metadata. */ }
   const root = document.documentElement;
   try {
     const pref = localStorage.getItem('re8ch-product-theme') || 'auto';
