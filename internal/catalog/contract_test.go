@@ -100,3 +100,21 @@ func TestRelayKeepsDeclaredStatuses(t *testing.T) {
 		}
 	}
 }
+
+func TestSelfDependenciesNeverReachBilling(t *testing.T) {
+	backend := identityBackend(t, "admin")
+	defer backend.Close()
+	billing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Errorf("billing called: %s", r.URL.Path) }))
+	defer billing.Close()
+	s := New(Config{IdentityUserURL: backend.URL + "/user", IdentityRestURL: backend.URL, BillingRWURL: billing.URL, BillingRWToken: "t"}, http.NotFoundHandler())
+	for _, relationship := range []string{"requires", "bundles", "recommends"} {
+		r := httptest.NewRequest("POST", "/catalog/v1/services/current%2Fdemo/dependencies", strings.NewReader(`{"dependencyServiceRef":"current/demo","relationship":"`+relationship+`"}`))
+		r.Header.Set("Authorization", "Bearer user")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, r)
+		if w.Code != http.StatusConflict {
+			t.Errorf("%s: got %d %s", relationship, w.Code, w.Body.String())
+		}
+	}
+}
