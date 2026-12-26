@@ -15,6 +15,7 @@ const wallets = { context, asOf: '2026-12-21T05:00:00Z', journal: [], services: 
     { id: 'w-org', ownerKind: 'organization', ownerRef: 'demo-org', unit: 'CREDITS', scale: 0, atoms: '8200', reserved: '450' }] };
 if (mode === 'org') {
   context.activeTenantRef = 'admin';
+  context.memberships.push({tenantRef:'revoked',status:'inactive'});
   context.memberships.push({tenantRef:'admin',displayName:'admin',status:'active',role:'admin'});
   wallets.rootCosts = [
     {payer:'demo-org',provider:'admin',start_shanghai:'2026-12-25T00:00:00',ref:'app',cny:'1.25',gaps:[]},
@@ -103,6 +104,12 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       const panel = await page.locator('#panel').innerText();
       for (const value of ['24 Credits','必需','3 笔未结算','-1.25']) assert.ok(panel.includes(value), value);
       assert.ok(!panel.includes('hidden'));
+      const picker=page.getByLabel('查看组织',{exact:true});
+      assert.equal(await picker.locator('option').count(),2);
+      await picker.selectOption({label:'示例组织 · demo-org'});
+      assert.equal(await picker.inputValue(),'0');
+      assert.equal(await page.locator('#rows').getByText('Demo').count(),1);
+      assert.equal(page.url(),'http://catalog.test/#ledger/org/reports/service');
       assert.equal(await page.locator('.loop-service').count(),1);
       await page.locator('button[data-cost="5160"]').click();
       assert.match(await page.locator('.loop-service').innerText(),/网络 ¥0.25 · 100.00%/);
