@@ -678,7 +678,7 @@ func (s *Server) readView(name string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		p := merge(actorPayload(ctx), map[string]any{"p_tenant": ctx.ActiveTenantRef})
+		p := map[string]any{"p_actor": ctx.UserID, "p_tenants": []string{ctx.ActiveTenantRef}, "p_tenant": ctx.ActiveTenantRef}
 		status, data := s.rpc(r, false, name, p)
 		relay(w, status, data, false)
 	}
