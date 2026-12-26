@@ -69,6 +69,14 @@
       group('待结算用量',pending.map(x=>edge(x.org,x.service,'提供',x.pending+' 笔未结算')),'暂无待结算记录。')+'</div>';
   }
 
+  const resourceTypes=[
+    ['all','全部','按服务总成本排序，色条按资源种类分段'],
+    ['5110','算力 · CPU','按 CPU 使用量与可分配容量分摊硬件成本'],
+    ['5120','内存','按内存工作集与可分配容量分摊硬件成本'],
+    ['5130','存储','按对象池存储量和 Ceph 卷申请容量分摊'],
+    ['5160','网络','按 Pod 的 eth0 发送流量分摊线路成本，含内部流量']
+  ];
+  let resource='all';
   function resourceLoop(p){
     const scope=visibleOrgs(), flow=data.organizationFlow;
     if(!flow)return '';
@@ -78,35 +86,50 @@
     const services=(p?.services||[]).filter(x=>scope.has(x.org));
     const costs=(data.rootCosts||[]).filter(x=>scope.has(x.payer)||scope.has(x.provider))
       .filter(x=>p && Date.parse(x.start_shanghai+'+08:00')===Date.parse(p.start));
-    const byOrg=new Map();
-    for(const x of costs){
-      if(!byOrg.has(x.payer))byOrg.set(x.payer,[]);
-      byOrg.get(x.payer).push(x);
-    }
+    const byOrg=new Set(costs.map(x=>x.payer));
     const branch=(title,items)=>'<div class="loop-branch"><strong>'+title+'</strong><div>'+items.join('')+'</div></div>';
     const link=(left,right,note)=>'<div class="loop-link"><b>'+esc(left)+'</b><span>→</span><b>'+esc(right)+'</b><small>'+esc(note)+'</small></div>';
     const lanes=[];
     const returns=transfers.filter(x=>x.payee==='admin'&&x.kind==='settle')
       .map(x=>'<small>'+esc(x.payer)+' → admin · 累计结算 '+money(x.atoms,0)+' Credits</small>').join('');
-    for(const [tenant,lines] of byOrg){
-      const sum=lines.reduce((a,x)=>a+Number(x.cny||0),0);
-      const known=lines.some(x=>x.cny!=null);
-      lanes.push(branch(esc(tenant)+'<small>已归集 '+fmt(known?sum:null)+'</small>',
-        lines.sort((a,b)=>Number(b.cny)-Number(a.cny)).map(x=>{
-          const s=services.find(y=>y.org===tenant&&y.ref===x.ref);
+    const rows=costs.map(x=>{
+      const s=services.find(y=>y.org===x.payer&&y.ref===x.ref);
+      return {x,s,values:{...s?.cost?.amounts,all:x.cny}};
+    });
+    const total=(list,key)=>{
+      const amounts=list.map(r=>r.values[key]).filter(v=>v!=null);
+      return amounts.length?amounts.reduce((a,v)=>a+Number(v),0):null;
+    };
+    const [key,label,basis]=resourceTypes.find(r=>r[0]===resource);
+    const filters=rows.length?'<div class="cost-filters" role="group" aria-label="按资源种类查看成本">'+
+      resourceTypes.map(([id,name])=>'<button data-cost="'+id+'" aria-pressed="'+(id===key)+'"><span>'+name+
+        '</span><b>'+fmt(total(rows,id))+'</b></button>').join('')+'</div><p class="note">'+basis+
+        '。色条长度为该服务占组织内所选成本的比例。— 表示没有归集记录，损益始终按服务全部成本计算。</p>':'';
+    for(const tenant of byOrg){
+      const lines=rows.filter(r=>r.x.payer===tenant);
+      const sum=total(lines,key);
+      const rank=r=>r.values[key]==null?-1:Number(r.values[key]);
+      lanes.push(branch(esc(tenant)+'<small>'+label+' · 已归集 '+fmt(sum)+'</small>',
+        lines.sort((a,b)=>rank(b)-rank(a)).map(({x,s,values})=>{
           const partial=x.gaps?.length||s?.pending;
-          const width=sum?100*Number(x.cny)/sum:0;
+          const value=values[key];
+          const width=sum&&value!=null?100*Number(value)/sum:0;
+          const parts=resourceTypes.slice(1).filter(([id])=>values[id]!=null);
+          const bars=key==='all'&&parts.length?parts.map(([id])=>'<i data-cost="'+id+'" style="width:'+
+            (sum?100*Number(values[id])/sum:0)+'%"></i>').join(''):'<i data-cost="'+key+'" style="width:'+width+'%"></i>';
+          const detail=resourceTypes.slice(1).map(([id,name])=>'<span data-cost="'+id+'">'+name+' <b>'+fmt(values[id])+'</b></span>').join('');
           return '<details class="loop-service"><summary><b>'+esc(x.ref.replace(/^platform\//,'').replace(/\.v1$/,''))+
-            '</b><span>成本 '+fmt(x.cny)+'</span><strong>'+(!s||s.profit==null?'损益待核':(partial?'暂估 ':'损益 ')+fmt(s.profit))+
-            '</strong><i style="width:'+width+'%"></i></summary><small>'+esc(x.ref)+' · 收入 '+fmt(s?.gross)+
-            ' · 退款 '+fmt(s?.refunds)+' · 平台费 '+fmt(s?.fees)+(partial?' · 成本覆盖不足或有待结算记录':'')+'</small></details>';
+            '</b><span>'+(key==='all'?'成本':label)+' '+fmt(value)+(sum&&value!=null?' · '+width.toFixed(2)+'%':'')+
+            '</span><strong>'+(!s||s.profit==null?'损益待核':(partial?'暂估 ':'损益 ')+fmt(s.profit))+
+            '</strong><span class="cost-track">'+bars+'</span></summary><div class="cost-detail">'+detail+'</div><small>'+esc(x.ref)+' · 收入 '+fmt(s?.gross)+
+            ' · 退款 '+fmt(s?.refunds)+' · 平台费 '+fmt(s?.fees)+' · 总成本 '+fmt(x.cny)+(partial?' · 成本覆盖不足或有待结算记录':'')+'</small></details>';
         })));
     }
     const dependencies=flow.dependencies.filter(x=>scope.has(x.org)).map(x=>link(x.service,x.target,x.org+' → '+x.provider+' · '+({requires:'必需',bundles:'捆绑',recommends:'推荐'}[x.relationship]||x.relationship)));
     const subs=flow.contracts.filter(related).map(x=>link(x.payer,x.payee,x.service+' · 有效订阅'));
     const pending=flow.outstanding.filter(x=>scope.has(x.org)).map(x=>link(x.org,x.service,x.pending+' 笔未结算'));
     const credits=transfers.map(x=>link(x.payer,x.payee,money(x.atoms,0)+' Credits · '+(labels[x.kind]||'计量净额')+' · '+x.records+' 笔'));
-    return '<section class="resource-loop"><h3>资源循环</h3>'+returns+'<p class="note">资源按所选期间展示，色条表示组织内的已归集成本占比。点击服务查看收入明细。Credits 为累计流水，不重复计入费用。</p>'+
+    return '<section class="resource-loop"><h3>资源循环</h3>'+returns+'<p class="note">按所选期间归集，点击服务展开四项成本。Credits 为累计流水，不重复计入费用。</p>'+filters+
       '<div class="loop-tree"><div class="loop-node">admin<small>集群资源根</small></div><div class="loop-lanes">'+
       (lanes.join('')||empty('本期没有可见的根资源分摊。'))+'</div></div>'+
       '<div class="loop-bottom"><div><h4>服务依赖与订阅</h4>'+(dependencies.concat(subs,pending).join('')||empty('暂无已声明关系'))+'</div>'+
@@ -127,7 +150,12 @@
       options(periods.map(x=>[x.start,local(x.start)+' – '+local(x.end)]),period)+'</select></div>'+resourceLoop(p)+'<div class="tabs">'+
       tabs.map((x,i)=>'<button aria-pressed="'+(view===i)+'">'+x+'</button>').join('')+'</div><div id="statement"></div>';
     $('#period').onchange=e=>{period=periods[e.target.value].start;reports(items);};
-    box.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{view=i;reports(items);});
+    box.querySelectorAll('.tabs button').forEach((b,i)=>b.onclick=()=>{view=i;reports(items);});
+    box.querySelectorAll('.cost-filters button').forEach(b=>b.onclick=()=>{
+      resource=b.dataset.cost;
+      reports(items);
+      box.querySelector('.cost-filters [aria-pressed="true"]').focus({preventScroll:true});
+    });
     let rows,head,note;
     if(view===0){
       head=['组织','服务','分摊后损益','收入','退款','平台费','CPU','内存','网络','存储','核算状态'];
@@ -138,7 +166,7 @@
         const flags=[!a&&'未归集',x.rate==null&&'缺折算率',x.pending>0&&x.pending+' 笔待结算',
           ...(x.cost?.gaps||[]).map(g=>g==='unpriced-node'?'设备缺价':'存储覆盖不足')].filter(Boolean);
         return cells([s.org,s.name+(s.name===s.ref?'':' · '+s.ref),...[x.profit,x.gross,x.refunds,x.fees,
-          ...['5110','5120','5160','5130'].map(k=>a?(a[k]??0):null)].map(cny),flags.join(' / ')||'已分摊']);
+          ...['5110','5120','5160','5130'].map(k=>a?.[k])].map(cny),flags.join(' / ')||'已分摊']);
       });
       note=(org==='admin'?'损益按已授权组织分别列出，资产和现金流仅列 admin。':'')+'人民币元 · 北京时间 · 已结算收入按期初购入价折算，减退款、平台费及已归集成本。线路按 Pod 发送量分摊，存储按对象占用与卷申请量分摊。缺价或待结算时损益为暂估，共享开销另留。';
     }else if(view===1){
