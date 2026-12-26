@@ -29,7 +29,7 @@ if (mode === 'org') {
   };
   wallets.services = [{org:'demo-org',ref:'app',name:'Demo',statements:[]}];
   wallets.periods = [{start:'2026-12-24T16:00:00Z',end:'2026-12-25T16:00:00Z',balances:[],cash:[],
-    services:[{org:'demo-org',ref:'app',profit:'-1.25',rate:'0.01',gross:'0',fees:'0',refunds:'0',cost:{amounts:{5110:'1.25'}}}]}];
+    services:[{org:'demo-org',ref:'app',profit:'-1.25',rate:'0.01',gross:'0',fees:'0',refunds:'0',cost:{amounts:{5110:'1',5160:'0.25'}}}]}];
 }
 const register = ex.book_register.response;
 const more = Array.from({ length: 9 }, (_, i) => ({ ...register.items[0], tx: register.items[0].tx.slice(0, -2) + String(10 + i), split: 's' + i,
@@ -104,7 +104,13 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       for (const value of ['24 Credits','必需','3 笔未结算','-1.25']) assert.ok(panel.includes(value), value);
       assert.ok(!panel.includes('hidden'));
       assert.equal(await page.locator('.loop-service').count(),1);
+      await page.locator('button[data-cost="5160"]').click();
+      assert.match(await page.locator('.loop-service').innerText(),/网络 ¥0.25 · 100.00%/);
+      assert.match(await page.locator('.loop-service').innerText(),/损益 ¥-1.25/);
+      await page.locator('button[data-cost="5130"]').click();
+      assert.match(await page.locator('.loop-service').innerText(),/存储 —/);
       await page.locator('.loop-service summary').click();
+      assert.match(await page.locator('.cost-detail').innerText(),/¥1.00/);
       assert.match(await page.locator('.loop-service').innerText(),/收入 ¥0.00/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
