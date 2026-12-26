@@ -150,10 +150,10 @@
       services: !signedIn ? '组织在 Catalog 上登记的服务、交付端点、计量接口与价格。登录后按你的组织权限显示。'
         : services ? `${services.length} 个可见服务 · 来自 ${new Set(services.map((s) => s.owner_tenant_ref)).size} 个签发组织` + (active ? ` · 当前活动组织 ${active}` : '')
           : '正在读取服务目录…',
-      usage: '当前组织消费的用量、Bifurcate 配额的预算与对账，以及本组织发布的计量模型。',
-      publish: '登记服务、发布价格版本、声明依赖与接口操作，健康校验通过后上架；以及本组织的收入和外援资源。',
-      api: 'Catalog 的全部操作：数据库接口经 Identity PostgREST 暴露，管理接口经 Catalog BFF；都用 User Hub 签发的会话调用。',
-      ledger: '按 GnuCash 的方式记账：科目、登记簿、交易分录和期间报表。个人与当前组织各一本，同一笔用量在消费方和提供方各按自己的视角入账。',
+      usage: '查看当前组织用了哪些服务、预留了多少 Credits，以及每笔用量如何结算。',
+      publish: '先登记服务，再设置价格和接口。通过健康检查后即可上架。',
+      api: '查看服务支持的操作、参数和调用方式。请使用 User Hub 登录。',
+      ledger: '先选择个人或组织。点开科目查收支明细，或在报表中查看一段时间内的收入和费用。',
       bifurcate: '用当前组织的钱包配置公开模型和计量预算。',
     };
     $id('hero-sub').textContent = lines[r.page] || '';
