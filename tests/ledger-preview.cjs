@@ -57,6 +57,10 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     page.on('pageerror', (e) => console.error(name, e.message));
     await page.goto('http://catalog.test/' + hash);
     await page.waitForTimeout(1200);
+    if (name.startsWith('accounts-')) {
+      const amounts = await page.locator('.credit-overview dd').allTextContents();
+      require('node:assert/strict').deepEqual(amounts, ['8,200', '450', '8,650']);
+    }
     await page.screenshot({ path: path.join(out, (mode ? mode + '-' : '') + name + '.png'), fullPage: true });
     console.log(name, page.url().replace('http://catalog.test/', ''));
     await page.close();

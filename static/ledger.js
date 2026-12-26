@@ -27,7 +27,7 @@
   const VIEWS = [['accounts', '科目'], ['register', '登记簿'], ['reports', '报表'], ['search', '搜索']];
   const REPORTS = [['income', '损益表'], ['balance', '资产负债表'], ['cash', '现金流量表'], ['trial', '试算平衡表'], ['ledger', '总账'], ['service', '按服务']];
   const TYPES = { ASSET: '资产', LIABILITY: '负债', EQUITY: '权益', INCOME: '收入', EXPENSE: '费用' };
-  const KINDS = { purchase: '购入', reserve: '额度预留', release: '解除预留', settle: '结算', refund: '退款', usage: '用量', adjustment: '调整', exchange: '兑换', posting: '记账' };
+  const KINDS = { purchase: '购入', reserve: '额度预留', release: '解除预留', settle: '结算', refund: '退款', usage: '用量', adjustment: '余额调整', exchange: '兑换', posting: '记账' };
   const RECONCILE = { n: ['未核对', 'muted'], c: ['已核对', ''], y: ['已对账', 'ok'] };
   const PRESETS = [['month', '本月'], ['prev-month', '上月'], ['quarter', '本季度'], ['year', '本年'], ['today', '今天'], ['custom', '自定义']];
   const TZ = 8 * 3600e3; // Asia/Shanghai, no daylight saving
@@ -130,10 +130,34 @@
   }
   // Balances from billing_wallets while book_accounts is not deployed: one asset account per
   // wallet section. Ids are local ("w:<wallet>:<section>") and only used inside this file.
-  function walletAccounts(scope) {
+  function scopeWallets(scope) {
     const ctx = book.context;
-    const owned = book.wallets.filter((w) => scope === 'me' ? w.ownerKind === 'personal' && w.ownerRef === ctx.userId
+    return (book.wallets || []).filter((w) => scope === 'me' ? w.ownerKind === 'personal' && w.ownerRef === ctx.userId
       : scope === 'org' ? w.ownerKind === 'organization' && w.ownerRef === ctx.activeTenantRef : false);
+  }
+
+  function creditOverview(scope) {
+    const wallet = scopeWallets(scope).find(w => w.unit === 'CREDITS');
+    if (!wallet) return null;
+    const total = [wallet.atoms, wallet.reserved].every(x => x != null && x !== '')
+      ? BigInt(wallet.atoms) + BigInt(wallet.reserved) : null;
+    const item = (label, value, help) => node('div', {},
+      node('dt', { text: label }), node('dd', { text: atoms(value, wallet.scale) }),
+      node('small', { text: help }));
+    return node('section', { class: 'card credit-overview', 'aria-label': '当前 Credits 余额' },
+      node('strong', { text: (scope === 'me' ? '个人' : orgName() || '当前组织') + ' · Credits' }),
+      node('dl', {},
+        item('可用余额', wallet.atoms, '可用于新的订阅和配额'),
+        item('已预留', wallet.reserved, '已锁定，等待结算或释放'),
+        item('余额合计', total, '可用余额与预留之和')),
+      note('下方科目按所选日期统计。余额调整不代表现金充值。'),
+      scope === 'org' ? node('div', { class: 'row' },
+        node('a', { class: 'ghost', href: '#usage' }, '核对用量与配额'),
+        node('a', { class: 'ghost', href: '#ledger/org/reports/service' }, '查看各服务收支')) : null);
+  }
+
+  function walletAccounts(scope) {
+    const owned = scopeWallets(scope);
     const accounts = [{ id: 'w:assets', parent: null, code: 'P1000', name: '资产', type: 'ASSET', placeholder: true, register: false }];
     for (const w of owned) {
       accounts.push({ id: `w:${w.id}:available`, wallet: w, section: 'available', parent: 'w:assets', code: 'P1110', name: `Credit 可用 · ${w.unit}`, type: 'ASSET', unit: w.unit, scale: w.scale, register: true, closing: String(w.atoms), subtotal: String(w.atoms) });
@@ -216,7 +240,7 @@
       }
     };
     walk('', 0);
-    put(toolbar(r, p),
+    put(toolbar(r, p), creditOverview(r.scope),
       data.fallback ? fallbackNote('科目只按钱包列出余额，期初和本期借贷暂不可得') : null,
       rows.length ? node('div', { class: 'card table-card' }, node('table', { class: 'ledger accounts' },
         node('thead', {}, node('tr', {}, ['科目', '类型', '单位', '期初', '本期借方', '本期贷方', '期末（含子科目）'].map((h, i) => node('th', { class: i > 2 ? 'num' : null, text: h })))),
