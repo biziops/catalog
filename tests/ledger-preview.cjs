@@ -16,6 +16,10 @@ const wallets = { context, asOf: '2026-12-21T05:00:00Z', journal: [], services: 
 if (mode === 'org') {
   context.activeTenantRef = 'admin';
   context.memberships.push({tenantRef:'admin',displayName:'admin',status:'active',role:'admin'});
+  wallets.rootCosts = [
+    {payer:'demo-org',provider:'admin',start_shanghai:'2026-12-25T00:00:00',ref:'app',cny:'1.25',gaps:[]},
+    {payer:'outside',provider:'outside',start_shanghai:'2026-12-25T00:00:00',ref:'hidden',cny:'3',gaps:[]}
+  ];
   wallets.organizationFlow = {
     contracts: [{payer:'demo-org',payee:'provider',service:'compute'}],
     transfers: [{payer:'demo-org',payee:'provider',kind:'metered',atoms:'24',records:2},
@@ -54,7 +58,7 @@ const answers = {
 };
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.PREVIEW_CHROME ? {executablePath:process.env.PREVIEW_CHROME} : {});
   for (const [name, w, theme, hash] of mode === 'org' ? [
     ['org', 1440, 'light', '#ledger/org/reports/service'], ['phone', 390, 'dark', '#ledger/org/reports/service']
   ] : mode === 'flow' ? [
@@ -99,6 +103,9 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       const panel = await page.locator('#panel').innerText();
       for (const value of ['24 Credits','必需','3 笔未结算','-1.25']) assert.ok(panel.includes(value), value);
       assert.ok(!panel.includes('hidden'));
+      assert.equal(await page.locator('.loop-service').count(),1);
+      await page.locator('.loop-service summary').click();
+      assert.match(await page.locator('.loop-service').innerText(),/收入 ¥0.00/);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     if (mode === 'flow') {
