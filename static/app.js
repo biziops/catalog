@@ -10,11 +10,11 @@ const esc = v => { const d = document.createElement('div'); d.textContent = Stri
 // CI (internal/contract) reads these files and checks each call against its contract:
 // ledgerRpc names against identity-gitops api/contracts.json, catalogApi operation IDs against
 // openapi/catalog-bff.yaml. Name operations with string literals so the check can read them.
-async function ledgerRpc(name, body = {}) {
+async function ledgerRpc(name, body = {}, signal) {
   if (!token()) throw Error('AUTH_REQUIRED');
   // contract: wrapper ledgerRpc
   const response = await fetch('https://db-rw.re8ch.com/identity/rest/v1/rpc/' + name, {
-    method: 'POST', cache: 'no-store', redirect: 'error',
+    method: 'POST', cache: 'no-store', redirect: 'error', signal,
     headers: { Authorization: 'Bearer ' + token(), 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
@@ -81,10 +81,12 @@ async function finishLogin() {
   if (!code) return;
   let pending = null;
   try { pending = JSON.parse(sessionStorage.getItem(PKCE_KEY) || 'null'); } catch { /* handled below */ }
+  // The shared navigator uses its own OAuth client on the same callback URL.
+  if (!pending?.state || pending.state !== returnedState) return;
   sessionStorage.removeItem(PKCE_KEY);
   url.searchParams.delete('code'); url.searchParams.delete('state');
   history.replaceState(null, '', url.pathname + url.search + url.hash);
-  if (!pending?.verifier || !pending?.state || pending.state !== returnedState) throw Error('登录状态校验失败，请重新登录。');
+  if (!pending.verifier) throw Error('登录状态校验失败，请重新登录。');
   // contract: user-hub-auth POST /oauth/token
   const response = await fetch(AUTH + '/oauth/token?grant_type=authorization_code', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

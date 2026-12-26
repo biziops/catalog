@@ -14,6 +14,7 @@
   const HUB = 'https://auth.re8ch.com/';
   const PAGE = 6;
   const selected=()=>window.catalogLegacy?.org;
+  const directoryOwner = () => selected() === 'admin' ? 'all' : selected() || 'all';
   const browsing=()=>book&&selected()!==book.context.activeTenantRef;
   const pages = {
     overview:['经营概览','Overview'],flow:['资源分流','Resource flow'],
@@ -24,7 +25,7 @@
   const modes = { fixed: '固定价', metered: '按量', fixed_and_metered: '固定价＋按量' };
   const lifecycles = { draft: '草稿', published: '已发布', paused: '已暂停', retired: '已下架' };
   const subStates = { active: '生效中', pending: '待生效', cancelled: '已取消', canceled: '已取消', expired: '已到期', suspended: '已暂停' };
-  let services = null, book = null, failure = '', loading = false;
+  let services = null, book = null, failure = '', generation = 0;
   // Service icons: a line glyph chosen by the service family in the reference
   // (platform/<family>.…). The shapes are fixed strings in this file, never from data.
   const GLYPHS = {
@@ -155,7 +156,7 @@
       flow:'从 admin 追踪集群资源分摊、服务依赖和 Credits 流向。',
       services: !signedIn ? '组织在 Catalog 上登记的服务、交付端点、计量接口与价格。登录后按你的组织权限显示。'
         : services ? `${services.length} 个可见服务 · 来自 ${new Set(services.map((s) => s.owner_tenant_ref)).size} 个签发组织` + (active ? ` · 查看组织 ${active}` : '')
-          : '正在读取服务目录…',
+          : failure ? '服务目录读取失败，请重试。' : '正在读取服务目录…',
       usage: '查看当前组织用了哪些服务、预留了多少 Credits，以及每笔用量如何结算。',
       publish: '先登记服务，再设置价格和接口。通过健康检查后即可上架。',
       api: '查看服务支持的操作、参数和调用方式。请使用 User Hub 登录。',
@@ -190,23 +191,32 @@
 
   // ---- data ----
   async function load() {
-    if (!token()) { services = subs = orders = null; failure = ''; return render(); }
-    if (loading) return;
-    loading = true;
+    const request = ++generation;
+    failure = '';
+    if (!token()) { services = subs = orders = null; return render(); }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-      const d = await ledgerRpc('catalog_services');
+      if (!services) render();
+      const d = await ledgerRpc('catalog_services', {}, controller.signal);
+      if (request !== generation) return;
       if (!Array.isArray(d?.items)) throw Error('目录格式无法识别');
       services = d.items; failure = '';
     } catch (error) {
-      if (sessionRejected(error)) { services = null; window.catalogSession?.clear(); }
+      if (request !== generation) return;
+      if (controller.signal.aborted) failure = '读取超过 15 秒，请重试。';
+      else if (sessionRejected(error)) { services = null; window.catalogSession?.clear(); }
       else failure = '服务目录暂时读不到（' + (error.status || error.message) + '）。登录会话已保留，可以稍后重试。';
-    } finally { loading = false; render(); }
+    } finally { clearTimeout(timeout); if (request === generation) render(); }
+    if (request !== generation) return;
     loadLists();
   }
   // Subscriptions belong to the active organization; orders to the person. Both are small (≤ 50).
   async function loadLists() {
     if (!token()) return;
+    const current = generation;
     const [s, o] = await Promise.allSettled([ledgerRpc('catalog_subscriptions'), ledgerRpc('catalog_orders')]);
+    if (current !== generation) return;
     subs = s.status === 'fulfilled' ? (Array.isArray(s.value?.items) ? s.value.items : []) : null;
     orders = o.status === 'fulfilled' ? (Array.isArray(o.value) ? o.value : Array.isArray(o.value?.items) ? o.value.items : []) : null;
     const err = [s, o].find((x) => x.status === 'rejected')?.reason;
@@ -291,7 +301,7 @@
         }))) : null;
     put(
       node('div', { class: 'toolbar' }, node('button',{type:'button',on:{click:()=>{filter.owner=filter.owner==='all'?selected()||'all':'all';filter.page=0;renderServices();}}},filter.owner==='all'?'仅本组织':'浏览全部可见服务'), kindPick, node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
-      rows.length ? node('div', { class: 'card table-card' }, table) : node('div', { class: 'card empty', text: services.length ? '没有符合条件的服务。' : '你的组织目前看不到任何已登记的服务。' }),
+      rows.length ? node('div', { class: 'card table-card' }, table) : node('div', { class: 'card empty', text: services.length ? (filter.owner !== 'all' && !filter.query && filter.kind === 'all' ? '当前组织没有可见的自有服务。点击上方「浏览全部可见服务」查看其他组织的服务。' : '没有符合条件的服务。') : '你的组织目前看不到任何已登记的服务。' }),
       rows.length > PAGE ? pager : null,
       node('p', { class: 'note', text: '服务由签发组织在 Catalog 登记；价格以人民币发布、以 Credits 结算。点一行查看端点、计量接口，并在详情里开通。' }));
   }
@@ -558,7 +568,7 @@
     e.preventDefault(); search.focus(); search.select();
   });
   window.addEventListener('catalog-scope',()=>{
-    filter.owner=selected()||'all';filter.query='';filter.kind='all';filter.page=0;
+    filter.owner=directoryOwner();filter.query='';filter.kind='all';filter.page=0;
     if(route().ref||route().order)location.hash='services';
     else render();
   });
@@ -567,7 +577,7 @@
   // books.js re-reads the book every 30 s; redraw the list only the first time so typing is not interrupted.
   window.addEventListener('catalog-book', (e) => {
     const first = !book, org = book?.context?.activeTenantRef; book = e.detail;
-    if(first||org!==book?.context?.activeTenantRef)filter.owner=selected()||'all';
+    if(first||org!==book?.context?.activeTenantRef)filter.owner=directoryOwner();
     if (first || org !== book?.context?.activeTenantRef || ['overview','flow'].includes(route().page)) { if (!first && org!==book?.context?.activeTenantRef) loadLists(); render(); } else hero();
   });
   window.addEventListener('catalog-session-change', () => { book = null; services = subs = orders = null; load(); });

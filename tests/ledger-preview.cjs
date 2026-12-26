@@ -37,6 +37,9 @@ const more = Array.from({ length: 9 }, (_, i) => ({ ...register.items[0], tx: re
   posted: new Date(Date.parse('2026-12-19T09:00:00Z') - i * 36e5 * 7).toISOString(), num: String(1000 - i).padStart(20, '0'),
   description: `Harbor 存储 r1 · 结算 第 ${i + 2} 小时`, debit: String(300 + i * 17), balance: String(8200 - 3240 - i * 300) }));
 const answers = {
+  catalog_services: {items:['demo-org','other'].map(owner_tenant_ref => ({
+    owner_tenant_ref, service_ref: owner_tenant_ref + '-service', service_kind:'api'
+  }))},
   billing_wallets: wallets,
   catalog_usage: { items: ['settled','rated','refunded'].map((status, i) => ({
     serviceRef: 'platform/compute.workload.v1', meterCode: 'cpu_core_hour', status,
@@ -126,6 +129,20 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await page.locator('.loop-service').waitFor({timeout:3000});
       assert.equal(await picker.inputValue(),'demo-org');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.addInitScript(() => sessionStorage.setItem('re8ch.sso.pending',
+        JSON.stringify({state:'navigator',back:location.origin+'/#services'})));
+      await page.route('**/re8ch-navigator.js', r => r.fulfill({contentType:'text/javascript',body:''}));
+      await page.route('**/rpc/catalog_services', r => r.fulfill({status:503,body:'{}'}), {times:1});
+      await page.goto('http://catalog.test/?code=fixture&state=navigator');
+      assert.equal(page.url(),'http://catalog.test/?code=fixture&state=navigator#services');
+      await page.getByRole('button',{name:'重试',exact:true}).click({timeout:3000});
+
+      await page.locator('.directory').waitFor({timeout:3000});
+      assert.equal(await page.locator('.directory tbody tr').count(),2);
+      await picker.selectOption({label:'示例组织'});
+      assert.equal(await page.locator('.directory tbody tr').count(),1);
+      await page.getByText('浏览全部可见服务',{exact:true}).click({timeout:3000});
+      assert.equal(await page.locator('.directory tbody tr').count(),2);
     }
     if (mode === 'flow') {
       const assert = require('node:assert/strict');
