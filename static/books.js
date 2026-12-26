@@ -69,8 +69,21 @@
       group('待结算用量',pending.map(x=>edge(x.org,x.service,'提供',x.pending+' 笔未结算')),'暂无待结算记录。')+'</div>';
   }
 
+  // finops.re8ch.com/v1alpha1 Consumable.spec snapshot, 2026-12-26. Definitions only.
+  const clusterMeters=new Map([
+    ["platform/ai.model-gateway.v1", [["request", "request"], ["input_token", "token"], ["output_token", "token"], ["gpu_second", "GPU-second"]]],
+    ["platform/compute.workload.v1", [["cpu_core_second", "core-second"], ["memory_gib_second", "GiB-second"], ["network_egress_byte", "byte"]]],
+    ["platform/database.postgresql.shared.v1", [["provisioned_gib_second", "GiB-second"], ["connection_second", "connection-second"], ["transaction", "transaction"]]],
+    ["platform/network.among-clusters.v1", [["path_second", "path-second"], ["network_egress_byte", "byte"], ["route_change", "change"]]],
+    ["platform/network.tenant.v1", [["attachment_second", "attachment-second"], ["flow", "flow"], ["network_egress_byte", "byte"]]],
+    ["platform/observability.managed.v1", [["sample_ingested", "sample"], ["log_byte_ingested", "byte"], ["retained_gib_second", "GiB-second"]]],
+    ["platform/registry.harbor.v1", [["artifact_gib_second", "GiB-second"], ["pull_byte", "byte"], ["push_byte", "byte"], ["scan", "scan"]]],
+    ["platform/sandbox.runtime.v1", [["execution_second", "second"], ["cpu_core_second", "core-second"], ["network_egress_byte", "byte"]]],
+    ["platform/storage.bucket.v1", [["stored_gib_second", "GiB-second"], ["object_request", "request"], ["network_egress_byte", "byte"]]],
+    ["platform/storage.volume.v1", [["provisioned_gib_second", "GiB-second"], ["storage_operation", "operation"]]],
+  ]);
   const resourceTypes=[
-    ['all','全部','按服务总成本排序，色条按资源种类分段'],
+    ['all','全部','按服务总成本排序，色条按费用科目分段'],
     ['5110','算力 · CPU','按 CPU 使用量与可分配容量分摊硬件成本'],
     ['5120','内存','按内存工作集与可分配容量分摊硬件成本'],
     ['5130','存储','按对象池存储量和 Ceph 卷申请容量分摊'],
@@ -101,7 +114,7 @@
       return amounts.length?amounts.reduce((a,v)=>a+Number(v),0):null;
     };
     const [key,label,basis]=resourceTypes.find(r=>r[0]===resource);
-    const filters=rows.length?'<div class="cost-filters" role="group" aria-label="按资源种类查看成本">'+
+    const filters=rows.length?'<h4>费用科目</h4><div class="cost-filters" role="group" aria-label="按费用科目查看成本">'+
       resourceTypes.map(([id,name])=>'<button data-cost="'+id+'" aria-pressed="'+(id===key)+'"><span>'+name+
         '</span><b>'+fmt(total(rows,id))+'</b></button>').join('')+'</div><p class="note">'+basis+
         '。色条长度为该服务占组织内所选成本的比例。— 表示没有归集记录，损益始终按服务全部成本计算。</p>':'';
@@ -118,10 +131,14 @@
           const bars=key==='all'&&parts.length?parts.map(([id])=>'<i data-cost="'+id+'" style="width:'+
             (sum?100*Number(values[id])/sum:0)+'%"></i>').join(''):'<i data-cost="'+key+'" style="width:'+width+'%"></i>';
           const detail=resourceTypes.slice(1).map(([id,name])=>'<span data-cost="'+id+'">'+name+' <b>'+fmt(values[id])+'</b></span>').join('');
-          return '<details class="loop-service"><summary><b>'+esc(x.ref.replace(/^platform\//,'').replace(/\.v1$/,''))+
+          const meters=clusterMeters.get(x.ref);
+          const symbol=meters?x.ref.slice('platform/'.length):x.ref;
+          const units=meters?meters.map(([m,u])=>'<code>'+esc(m)+' · '+esc(u)+'</code>').join(''):'未匹配集群定义';
+          return '<details class="loop-service"><summary><b>'+esc(symbol)+
+            (meters?'<small>'+esc(meters.map(m=>m[0]).join(' · '))+'</small>':'')+
             '</b><span>'+(key==='all'?'成本':label)+' '+fmt(value)+(sum&&value!=null?' · '+width.toFixed(2)+'%':'')+
             '</span><strong>'+(!s||s.profit==null?'损益待核':(partial?'暂估 ':'损益 ')+fmt(s.profit))+
-            '</strong><span class="cost-track">'+bars+'</span></summary><div class="cost-detail">'+detail+'</div><small>'+esc(x.ref)+' · 收入 '+fmt(s?.gross)+
+            '</strong><span class="cost-track">'+bars+'</span></summary><div class="meter-list">集群计量定义'+units+'</div><div class="cost-detail">'+detail+'</div><small>'+esc(x.ref)+' · 收入 '+fmt(s?.gross)+
             ' · 退款 '+fmt(s?.refunds)+' · 平台费 '+fmt(s?.fees)+' · 总成本 '+fmt(x.cny)+(partial?' · 成本覆盖不足或有待结算记录':'')+'</small></details>';
         })));
     }
@@ -129,7 +146,7 @@
     const subs=flow.contracts.filter(related).map(x=>link(x.payer,x.payee,x.service+' · 有效订阅'));
     const pending=flow.outstanding.filter(x=>scope.has(x.org)).map(x=>link(x.org,x.service,x.pending+' 笔未结算'));
     const credits=transfers.map(x=>link(x.payer,x.payee,money(x.atoms,0)+' Credits · '+(labels[x.kind]||'计量净额')+' · '+x.records+' 笔'));
-    return '<section class="resource-loop"><h3>资源循环</h3>'+returns+'<p class="note">按所选期间归集，点击服务展开四项成本。Credits 为累计流水，不重复计入费用。</p>'+filters+
+    return '<section class="resource-loop"><h3>资源循环</h3>'+returns+'<p class="note">按所选期间归集，展示集群 serviceClass 和计量符号，展开查看单位。金额按费用科目分摊。Credits 为累计流水，不重复计入费用。</p>'+filters+
       '<div class="loop-tree"><div class="loop-node">admin<small>集群资源根</small></div><div class="loop-lanes">'+
       (lanes.join('')||empty('本期没有可见的根资源分摊。'))+'</div></div>'+
       '<div class="loop-bottom"><div><h4>服务依赖与订阅</h4>'+(dependencies.concat(subs,pending).join('')||empty('暂无已声明关系'))+'</div>'+

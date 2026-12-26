@@ -141,3 +141,8 @@ body.books{overflow:auto;background:var(--c-bg);color:var(--c-ink);font:15px/1.6
 #panel .loop-branch strong{font-size:15px;line-height:1.5;letter-spacing:normal}
 #panel .loop-service strong{font-size:13px}
 #panel .resource-loop{background:var(--c-surface)}
+
+#panel .loop-service summary b small{padding:4px 0;font:11px/1.5 monospace;overflow-wrap:anywhere}
+.meter-list{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:12px;font-size:12px}
+.meter-list code{padding:4px 8px;background:var(--c-accent-soft);color:var(--c-accent);border-radius:6px;overflow-wrap:anywhere}
+@container (min-width:761px){#panel .loop-service summary{grid-template-columns:minmax(0,1.8fr) 1fr 1fr}}
