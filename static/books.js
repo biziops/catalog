@@ -28,6 +28,7 @@
   function render(){
     if(!ours())return;
     if (!data) {if (!token()) welcome(); else screen.innerHTML=empty('正在读取账本…');return;}
+    if(org!==user.activeTenantRef){screen.innerHTML=empty('配置预算需要切回付款组织。');return;}
     configureModel(screen, data, modelRoute()[1]);
   }
   // The former #statements page for the active organization, drawn into a panel that
@@ -44,7 +45,47 @@
     if(!org){panel.innerHTML=empty('暂无可查看的组织。');return;}
     services(data.services.filter(s=>s.org===org));
   }
-  window.catalogLegacy={statements};
+  const picker=$('#report-org');
+  function pickOrganization(){
+    const choices=user.memberships.filter(m=>m.status==='active');
+    if(!choices.some(m=>m.tenantRef===org))org=choices.find(m=>m.tenantRef===user.activeTenantRef)?.tenantRef||choices[0]?.tenantRef;
+    if(!picker)return;
+    picker.replaceChildren(...choices.map(m=>new Option(m.tenantRef==='admin'?'admin · 根视图':
+      m.tenantRef.startsWith('personal-')?'个人空间':m.displayName||m.tenantRef,m.tenantRef)));
+    picker.value=org||'';
+    picker.disabled=!choices.length;
+  }
+  picker?.addEventListener('change',()=>{
+    if(!user?.memberships.some(m=>m.status==='active'&&m.tenantRef===picker.value))return;
+    org=picker.value;query='';currency=null;view=0;
+    document.querySelector('#sheet')?.close();
+    window.dispatchEvent(new Event('catalog-scope'));
+    render();
+  });
+  function workspace(panel,mode){
+    panelBox=null;
+    if(!data||!org){panel.innerHTML=empty('暂无可查看的组织');return;}
+    const periods=data.periods||[],p=periods.find(x=>x.start===period)||periods[0];
+    const rows=(p?.services||[]).filter(x=>x.org===org);
+    const known=rows.filter(x=>Object.keys(x.cost?.amounts||{}).length);
+    const sum=values=>values.length&&values.every(v=>v!=null)?'¥'+values.reduce((a,v)=>a+Number(v),0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:6}):'—';
+    const w=data.wallets?.find(x=>x.ownerKind==='organization'&&x.ownerRef===org&&x.unit==='CREDITS');
+    const time=t=>new Date(t).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false,dateStyle:'short',timeStyle:'short'});
+    const heading='<div class="line"><h2>'+esc(org.startsWith('personal-')?'个人空间':org)+'</h2>'+
+      (p?'<select id="window" aria-label="期间（北京时间）">'+options(periods.map(x=>[x.start,time(x.start)+' – '+time(x.end)]),p.start)+'</select>':'')+'</div>';
+    const overview='<div class="stats">'+metric('当前可用 Credits',w?money(w.atoms,w.scale):'—')+metric('期间收入',sum(rows.map(x=>x.gross)))+
+      metric('已归集成本',sum(known.flatMap(x=>Object.values(x.cost.amounts))))+metric('期间损益 · 暂估',sum(rows.map(x=>x.profit)))+'</div>'+
+      '<p class="note">北京时间 · 已归集 '+known.length+' / '+rows.length+' 个服务的成本。缺少完整数据时显示 —。切换组织仅影响浏览。</p>'+
+      '<div class="line"><a href="#services">查看服务 →</a><a href="#flow">资源分流 →</a><a href="#ledger/org/reports/service">服务损益 →</a></div>';
+    const detail=table(['服务','收入','已归集成本','损益（暂估）'],rows.map(x=>{
+      const amounts=Object.values(x.cost?.amounts||{});
+      return '<tr>'+[x.ref,sum([x.gross]),sum(amounts),sum([x.profit])].map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>';
+    }));
+    panel.innerHTML=heading+(mode==='flow'?resourceLoop(p):overview+(rows.length?detail:empty('本期没有可用的服务损益记录。')));
+    if(p)panel.querySelector('#window').onchange=e=>{period=periods[e.target.value].start;workspace(panel,mode);};
+    panel.querySelectorAll('.cost-filters button').forEach(b=>b.onclick=()=>{resource=b.dataset.cost;workspace(panel,mode);});
+  }
+  window.catalogLegacy={statements,workspace,get org(){return org;}};
   let period, view=0, cursors=['start'];
   function visibleOrgs() {
     return new Set(user.memberships.filter(m=>m.status==='active' && (org==='admin'||m.tenantRef===org)).map(m=>m.tenantRef));
@@ -376,20 +417,11 @@
     const total=key=>rows.length?money(rows.reduce((sum,x)=>sum+BigInt(x[key]),0n),rows[0].scale):'—';
     if(!panelBox?.isConnected)return;
     const box=panelBox;
-    const choices=user.memberships.filter(m=>m.status==='active').map(m=>[m.tenantRef,
-      (m.displayName&&m.displayName!==m.tenantRef?m.displayName+' · ':'')+m.tenantRef+(m.tenantRef==='admin'?'（根视图）':'')]);
-    box.innerHTML='<div class="line"><label>查看组织　<select id="report-org" aria-label="查看组织">'+options(choices,org)+'</select></label>'+
-      '<small>仅切换服务报表 · 付款组织不变</small></div><section id="reports"></section><details><summary>组织流水与待结算明细</summary>'+organizationFlow()+'</details><div class="line"><h2>累计结算</h2>'+(units.length?'<select aria-label="结算币种" id="currency">'+options(units.map(u=>[u,u]),currency)+'</select>':'')+'</div>'+
+    const wallet=data.wallets?.find(x=>x.ownerKind==='organization'&&x.ownerRef===org&&x.unit==='CREDITS');
+    box.innerHTML='<p class="note">可用 Credits · '+(wallet?money(wallet.atoms,wallet.scale):'—')+'</p><section id="reports"></section><details><summary>组织流水与待结算明细</summary>'+organizationFlow()+'</details><div class="line"><h2>累计结算</h2>'+(units.length?'<select aria-label="结算币种" id="currency">'+options(units.map(u=>[u,u]),currency)+'</select>':'')+'</div>'+
       '<div class="stats">'+metric('净入账',total('net'))+metric('结算收入 · 4110',total('4110'))+metric('退款 · 4910',total('4910'))+metric('平台费净额',total('fee'))+'</div>'+
       '<p class="note">净入账 = 结算收入 − 退款 − 平台费净额。未分摊的设备、网络等成本不计入此处。</p>'+
       '<div class="line"><h2>公开服务 <span>'+items.length+'</span></h2><input type="search" id="search" placeholder="搜索名称或服务标识" aria-label="搜索服务"></div><div id="rows"></div><div class="line"><h2>组织资源</h2><button id="usage">核对配额与用量</button></div><section id="usage-panel"></section>';
-    $('#report-org').onchange=e=>{
-      const selected=choices[e.target.value]?.[0];
-      if(!selected||!user?.memberships.some(m=>m.status==='active'&&m.tenantRef===selected))return;
-      org=selected;query='';currency=null;
-      statements(box);
-      $('#report-org')?.focus({preventScroll:true});
-    };
     if (org === 're8ch' && user.activeTenantRef === org) {
       const images = document.createElement('section');
       images.id = 'images';
@@ -426,11 +458,13 @@
       const d=await ledgerRpc('billing_wallets'),u=d.context;
       if(version!==generation)return;
       if(!u?.userId||!Array.isArray(u.memberships)||!d.asOf||!Array.isArray(d.journal)||!Array.isArray(d.services))throw Error('invalid book');
+      const oldOrg=org;
       if(user?.userId!==u.userId||user?.activeTenantRef!==u.activeTenantRef)org=null;
       const revoked=org&&!u.memberships.some(m=>m.status==='active'&&m.tenantRef===org);
-      user=u;data=d;render();
+      user=u;data=d;pickOrganization();render();
       if(panelBox?.isConnected&&(revoked||!org||!document.querySelector('#images button:disabled, #harbor-access button:disabled, #panel :focus')))statements(panelBox);
       window.dispatchEvent(new CustomEvent('catalog-book',{detail:d}));
+      if(oldOrg&&oldOrg!==org)window.dispatchEvent(new Event('catalog-scope'));
     }catch(e){
       if(version!==generation)return;
       user=data=null;

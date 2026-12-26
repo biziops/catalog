@@ -328,3 +328,4 @@ table.directory.api tbody tr{cursor:default}
   .bif-flow~.table-card td[data-label]:before{content:attr(data-label);color:var(--c-muted);grid-row:1/4}
   .bif-flow~.table-card td[data-label] code{white-space:normal}
 }
+.org-current select{max-width:min(60vw,260px);font-weight:600}.org-current label{white-space:nowrap}

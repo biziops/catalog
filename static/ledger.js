@@ -183,9 +183,9 @@
   function scopeSwitch(r) {
     const keys = ['me', 'org', ...(operator() ? ['ops'] : [])];
     return node('div', { class: 'segmented', role: 'group', 'aria-label': '账本范围' }, keys.map((k) => node('button', {
-      type: 'button', 'aria-pressed': String(r.scope === k), title: k === 'org' ? '当前组织在 User Hub 里切换' : null,
+      type: 'button', 'aria-pressed': String(r.scope === k), title: k === 'org' ? '按顶部组织选择查看' : null,
       on: { click: () => go(r, { scope: k, arg: r.view === 'reports' ? r.arg : '' }) },
-    }, k === 'org' ? orgName() || '组织' : SCOPES[k][1])));
+    }, k === 'org' ? '组织' : SCOPES[k][1])));
   }
   function periodPicker(r, p) {
     const sel = node('select', { 'aria-label': '期间（北京时间）', on: { change: () => go(r, { params: sel.value === 'custom' ? { p: 'custom', from: p.from, to: p.to } : { p: sel.value, from: null, to: null } }) } },
@@ -509,6 +509,13 @@
     if (!r.q.get('tx') && sheet.open && sheet.dataset.owner === 'ledger') sheet.close();
     if (!token()) return gate();
     if (!book) return put(empty('正在读取账本…'));
+    if(window.catalogLegacy?.org && window.catalogLegacy.org!==book.context.activeTenantRef && r.scope!=='me'){
+      views.replaceChildren();
+      const panel=node('div',{id:'panel'});
+      put(scopeSwitch({...r,scope:'org'}),note('当前显示所选组织的钱包与服务报表。逐笔登记簿仅对付款组织开放。'),panel);
+      window.catalogLegacy.statements(panel);
+      return;
+    }
     if (r.scope === 'ops' && !operator()) return go(r, { scope: defaultScope() }, true);
     try {
       await ({ accounts: renderAccounts, register: renderRegister, reports: renderReports, search: renderSearch })[r.view](r, version);
@@ -519,6 +526,13 @@
     }
   }
 
+  window.addEventListener('catalog-scope',()=>{
+    cache.clear();generation++;
+    if(route()) {
+      if(location.hash!=='#ledger/org/reports/service')location.hash='ledger/org/reports/service';
+      else render();
+    }
+  });
   window.addEventListener('hashchange', render);
   // books.js owns the session and re-reads billing_wallets every 30 s; redraw only when the
   // context changes so a page being read is not reset.

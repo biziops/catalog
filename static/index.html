@@ -17,20 +17,20 @@
 <script type="module" src="https://brand-assets.re8ch.com/dist/footer/20261225-0de5be3/re8ch-footer.js"></script>
 <link rel="stylesheet" href="/style.css?v=2">
 <link rel="stylesheet" href="/books.css?v=42">
-<link rel="stylesheet" href="/catalog.css?v=9">
+<link rel="stylesheet" href="/catalog.css?v=44">
 <link rel="stylesheet" href="/ledger.css?v=3">
 </head>
 <body class="books">
 <div id="workspace">
-<re8ch-navigator link-layout="tabs" product="biziops" brand="RE8CH Catalog" home-href="https://re8ch.com/" glass-opacity="0.4" locale="zh-CN" language-mode="available" language-options='["zh-CN","en"]' links='[{"href":"#services","label":{"zh-CN":"服务目录","en":"Services","en-US":"Services"}},{"href":"#usage","label":{"zh-CN":"用量与配额","en":"Usage","en-US":"Usage"}},{"href":"#publish","label":{"zh-CN":"发布管理","en":"Publishing","en-US":"Publishing"}},{"href":"#api","label":{"zh-CN":"调用接口","en":"API","en-US":"API"}},{"href":"#ledger","label":{"zh-CN":"账本","en":"Ledger","en-US":"Ledger"}}]'></re8ch-navigator>
+<re8ch-navigator link-layout="tabs" product="biziops" brand="RE8CH Catalog" home-href="https://re8ch.com/" glass-opacity="0.4" locale="zh-CN" language-mode="available" language-options='["zh-CN","en"]' links='[{"href": "#overview", "label": {"zh-CN": "经营概览", "en": "Overview"}}, {"href": "#services", "label": {"zh-CN": "服务目录", "en": "Services", "en-US": "Services"}}, {"href": "#flow", "label": {"zh-CN": "资源分流", "en": "Resource flow"}}, {"href": "#ledger", "label": {"zh-CN": "账本", "en": "Ledger", "en-US": "Ledger"}}, {"href": "#usage", "label": {"zh-CN": "用量与配额", "en": "Usage", "en-US": "Usage"}}, {"href": "#publish", "label": {"zh-CN": "发布管理", "en": "Publishing", "en-US": "Publishing"}}, {"href": "#api", "label": {"zh-CN": "调用接口", "en": "API", "en-US": "API"}}]'></re8ch-navigator>
 <section class="hero wrap glass" id="hero" aria-labelledby="hero-title">
 <div class="hero-text">
-<nav class="crumbs" aria-label="位置"><a href="https://auth.re8ch.com/#home" id="crumb-hub">User Hub</a><i>/</i><span>Catalog</span><i>/</i><span id="crumb-page" aria-current="page">服务目录</span></nav>
+<nav class="crumbs" aria-label="位置"><a href="https://auth.re8ch.com/#home" id="crumb-hub">账户管理</a><i>/</i><span>Catalog</span><i>/</i><span id="crumb-page" aria-current="page">服务目录</span></nav>
 <h1 id="hero-title">服务目录</h1><p id="hero-sub">正在核对登录状态…</p>
 </div>
 <div class="hero-tools" id="hero-tools">
 <label class="sr-only" for="hero-search">搜索服务</label><input type="search" id="hero-search" placeholder="搜索服务、端点、接口（/）" autocomplete="off" hidden>
-<div class="org-current" id="org-current" hidden><span>当前组织</span><a id="switch-org" href="https://auth.re8ch.com/#organizations" target="re8ch-user-hub" rel="opener" title="在 User Hub 切换当前组织">—</a></div>
+<div class="org-current" id="org-current" hidden><label for="report-org">查看组织</label><select id="report-org" aria-label="查看组织"></select></div>
 <button class="text-button" id="session" type="button">登录</button>
 </div>
 <div class="hero-views" id="hero-views" role="tablist" aria-label="本页分区" hidden></div>
@@ -40,11 +40,11 @@
 <re8ch-footer language-mode="available" language-options='["zh-CN","en"]' locale="zh-CN"></re8ch-footer>
 </div>
 <dialog id="sheet" class="sheet" aria-labelledby="sheet-title"></dialog>
-<script src="/app.js?v=37" defer></script>
+<script src="/app.js?v=44" defer></script>
 <script src="/bifurcate.js?v=3" defer></script>
-<script src="/books.js?v=43" defer></script>
-<script src="/ledger.js?v=2" defer></script>
-<script src="/catalog.js?v=9" defer></script>
+<script src="/books.js?v=44" defer></script>
+<script src="/ledger.js?v=44" defer></script>
+<script src="/catalog.js?v=44" defer></script>
 <script src="/siren.js?v=1" defer></script>
 <script src="/publish-access.js?v=1" defer></script>
 <script src="/console.js?v=5" defer></script>
