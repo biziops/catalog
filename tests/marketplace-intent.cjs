@@ -1,0 +1,16 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync('static/catalog.js', 'utf8');
+const definition = source.match(/const intentKey = \(ref\) => ([^;]+);/);
+assert.ok(definition, 'purchase retry key exists');
+const context = vm.createContext({ book: { context: { activeTenantRef: 'org-a' } }, encodeURIComponent });
+const key = ref => vm.runInContext(`(${definition[1]})`, vm.createContext({ ...context, ref }));
+const first = key('service');
+assert.equal(first, key('service'), 'retry remains idempotent within organization');
+context.book.context.activeTenantRef = 'org-b';
+assert.notEqual(first, key('service'), 'organization switch cannot reuse another organization quote');
+context.book.context.activeTenantRef = 'org-a';
+assert.equal(first, key('service'), 'returning to organization recovers original retry');
+assert.notEqual(key('service'), key('other-service'));
+console.log('marketplace intent isolation: passed');
