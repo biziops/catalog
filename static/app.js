@@ -71,7 +71,7 @@ async function startLogin() {
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(48)));
   const challenge = base64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
   const state = base64url(crypto.getRandomValues(new Uint8Array(24)));
-  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state, back: /^#((services|orders|usage|publish|ledger)(\/[^#]*)?|subscriptions|api|statements|book)$/.test(location.hash) ? location.hash : '', modelRoute: location.hash.match(/^#bifurcate(?:\/[a-f0-9-]{36})?$/i)?.[0] }));
+  sessionStorage.setItem(PKCE_KEY, JSON.stringify({ verifier, state, back: /^#((services|orders|usage|publish|ledger)(\/[^#]*)?|overview|flow|subscriptions|api|statements|book)$/.test(location.hash) ? location.hash : '', modelRoute: location.hash.match(/^#bifurcate(?:\/[a-f0-9-]{36})?$/i)?.[0] }));
   const authorize = new URL(AUTH + '/oauth/authorize');
   authorize.search = new URLSearchParams({ response_type: 'code', client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', scope: 'openid profile', code_challenge: challenge, code_challenge_method: 'S256', state }).toString();
   location.assign(authorize);
@@ -96,7 +96,7 @@ async function finishLogin() {
   sessionStorage.setItem(KEY, session.access_token);
   window.catalogSession?.publish(session);
   if (pending.modelRoute) location.hash = pending.modelRoute;
-  else if (pending.back) history.replaceState(null, '', '/' + pending.back);
+  else if (pending.back) location.replace('/' + pending.back);
 }
 // The honeycomb explorer that lived at /?explore is replaced by the service directory, usage and
 // publishing pages (biziops/catalog#76); old links land on the call reference.

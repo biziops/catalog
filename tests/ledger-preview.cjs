@@ -106,8 +106,8 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       assert.ok(!panel.includes('hidden'));
       const picker=page.getByLabel('查看组织',{exact:true});
       assert.equal(await picker.locator('option').count(),2);
-      await picker.selectOption({label:'示例组织 · demo-org'});
-      assert.equal(await picker.inputValue(),'0');
+      await picker.selectOption({label:'示例组织'});
+      assert.equal(await picker.inputValue(),'demo-org');
       assert.equal(await page.locator('#rows').getByText('Demo').count(),1);
       assert.equal(page.url(),'http://catalog.test/#ledger/org/reports/service');
       assert.equal(await page.locator('.loop-service').count(),1);
@@ -119,6 +119,12 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
       await page.locator('.loop-service summary').click();
       assert.match(await page.locator('.cost-detail').innerText(),/¥1.00/);
       assert.match(await page.locator('.loop-service').innerText(),/收入 ¥0.00/);
+      await page.goto('http://catalog.test/#overview');
+      await page.getByText('当前可用 Credits',{exact:true}).waitFor({timeout:3000});
+      assert.match(await page.locator('#panel').innerText(),/8,200/);
+      await page.locator('#panel a[href="#flow"]').click();
+      await page.locator('.loop-service').waitFor({timeout:3000});
+      assert.equal(await picker.inputValue(),'demo-org');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     if (mode === 'flow') {

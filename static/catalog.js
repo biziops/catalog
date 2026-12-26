@@ -9,11 +9,14 @@
   if (!document.body.classList.contains('books')) return;
   const $id = (id) => document.getElementById(id);
   const screen = $id('screen'), sheet = $id('sheet'), views = $id('hero-views');
-  const orgSelect = $id('org'), orgPick = $id('org-pick'), switchOrg = $id('switch-org'), orgCurrent = $id('org-current'), search = $id('hero-search');
+  const orgPick = $id('org-pick'), orgCurrent = $id('org-current'), search = $id('hero-search');
   const RPC = 'https://db-rw.re8ch.com/identity/rest/v1/rpc';
   const HUB = 'https://auth.re8ch.com/';
   const PAGE = 6;
+  const selected=()=>window.catalogLegacy?.org;
+  const browsing=()=>book&&selected()!==book.context.activeTenantRef;
   const pages = {
+    overview:['经营概览','Overview'],flow:['资源分流','Resource flow'],
     services: ['服务目录', 'Services'], usage: ['用量与配额', 'Usage'], publish: ['发布管理', 'Publishing'], api: ['调用接口', 'API'],
     ledger: ['账本', 'Ledger'], bifurcate: ['Bifurcate 资源配置', 'Bifurcate'],
   };
@@ -53,7 +56,8 @@
 
   const route = () => {
     const h = decodeURIComponent(location.hash.slice(1));
-    if (!h || h === 'services') return { page: 'services', section: 'directory' };
+    if(h==='overview'||h==='flow'||(!h&&token()))return {page:h||'overview'};
+    if (h === 'services'||!h) return { page: 'services', section: 'directory' };
     if (h.startsWith('services/')) return { page: 'services', section: 'directory', ref: h.slice(9) };
     if (h === 'subscriptions') return { page: 'services', section: 'subscriptions' };
     if (h === 'orders') return { page: 'services', section: 'orders' };
@@ -64,7 +68,7 @@
     if (h.startsWith('bifurcate')) return { page: 'bifurcate' };
     return { page: 'ledger' }; // #ledger/... (ledger.js); #book and #statements redirect there
   };
-  const mine = () => ['services', 'api', 'usage', 'publish'].includes(route().page);
+  const mine = () => ['overview','flow','services', 'api', 'usage', 'publish'].includes(route().page);
   const node = (tag, attrs = {}, ...kids) => {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(attrs)) {
@@ -145,10 +149,12 @@
     document.title = zh + ' · RE8CH Catalog';
     const signedIn = !!token();
     const ctx = book?.context;
-    const active = ctx ? orgName(ctx.activeTenantRef) : '';
+    const active = ctx ? orgName(selected()) : '';
     const lines = {
+      overview:'查看组织可用额度和最近结算期间的经营结果。',
+      flow:'从 admin 追踪集群资源分摊、服务依赖和 Credits 流向。',
       services: !signedIn ? '组织在 Catalog 上登记的服务、交付端点、计量接口与价格。登录后按你的组织权限显示。'
-        : services ? `${services.length} 个可见服务 · 来自 ${new Set(services.map((s) => s.owner_tenant_ref)).size} 个签发组织` + (active ? ` · 当前活动组织 ${active}` : '')
+        : services ? `${services.length} 个可见服务 · 来自 ${new Set(services.map((s) => s.owner_tenant_ref)).size} 个签发组织` + (active ? ` · 查看组织 ${active}` : '')
           : '正在读取服务目录…',
       usage: '查看当前组织用了哪些服务、预留了多少 Credits，以及每笔用量如何结算。',
       publish: '先登记服务，再设置价格和接口。通过健康检查后即可上架。',
@@ -157,26 +163,11 @@
       bifurcate: '用当前组织的钱包配置公开模型和计量预算。',
     };
     $id('hero-sub').textContent = lines[r.page] || '';
-    orgCurrent.hidden = !signedIn;
-    switchOrg.textContent = (active || '在 User Hub 选择') + ' ↗';
+    orgCurrent.hidden = !signedIn || !ctx;
     const listing = signedIn && r.page === 'services' && r.section === 'directory' && services?.length;
     search.hidden = !listing;
     if (search.value !== filter.query) search.value = filter.query;
-    orgPick.hidden = !listing;
-    if (!orgPick.hidden) {
-      const owners = [...new Set(services.map((s) => s.owner_tenant_ref))];
-      const want = ['all', ...owners];
-      const signature = want.join('|') + (ctx ? '#' : '');
-      if (orgSelect.dataset.signature !== signature) {
-        orgSelect.dataset.signature = signature;
-        orgSelect.replaceChildren(node('option', { value: 'all', text: '全部签发组织' }),
-          ...owners.map((o) => node('option', { value: o, text: orgName(o) + (o === ctx?.activeTenantRef ? '（当前）' : '') })));
-      }
-      if (!want.includes(filter.owner)) filter.owner = 'all';
-      orgSelect.value = filter.owner;
-    }
-    // Section buttons only where a page has sections; the navigator carries the page level.
-    // ledger.js draws the book's own sections.
+    orgPick.hidden=true;
     if (r.page === 'ledger') return markNavigator(r.page);
     views.replaceChildren();
     if (signedIn) for (const s of sectionsFor(r)) {
@@ -228,6 +219,17 @@
     hero();
     const r = route();
     if (!mine()) { if (sheet.open && sheet.dataset.owner !== 'ledger') sheet.close(); return; }
+    if(['overview','flow'].includes(r.page)){
+      if(sheet.open)sheet.close();
+      if(!token())return signedOut();
+      if(!book)return put(gate('正在读取组织账本…',''));
+      const panel=node('section',{id:'panel'});
+      put(panel);window.catalogLegacy.workspace(panel,r.page);return;
+    }
+    if(browsing()&&(['usage','publish'].includes(r.page)||['subscriptions','orders'].includes(r.section))){
+      if(sheet.open)sheet.close();
+      return put(gate('此操作使用付款组织', '请切回 '+orgName(book.context.activeTenantRef)+' 查看或操作。'));
+    }
     if (r.page === 'api') { if (sheet.open) sheet.close(); return renderApi(); }
     if (r.page === 'usage' || r.page === 'publish') {
       if (!token()) { if (sheet.open) sheet.close(); return signedOut(r.page); }
@@ -261,7 +263,7 @@
     const pagesCount = Math.max(1, Math.ceil(rows.length / PAGE));
     filter.page = Math.min(filter.page, pagesCount - 1);
     const shown = rows.slice(filter.page * PAGE, filter.page * PAGE + PAGE);
-    const owned = new Set((subs || []).filter((x) => x.status === 'active').map((x) => x.serviceRef));
+    const owned = new Set((browsing()?[]:subs || []).filter((x) => x.status === 'active').map((x) => x.serviceRef));
     const table = node('table', { class: 'directory' },
       node('thead', {}, node('tr', {}, ['服务', '签发组织', '接口', '计价', '状态'].map((h) => node('th', { scope: 'col', text: h })))),
       node('tbody', {}, shown.map((s) => {
@@ -288,7 +290,7 @@
           const o = node('option', { value: v, text: `${t}（${n}）` }); o.selected = filter.kind === v; return o;
         }))) : null;
     put(
-      node('div', { class: 'toolbar' }, orgPick.hidden ? null : orgPick, kindPick, node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
+      node('div', { class: 'toolbar' }, node('button',{type:'button',on:{click:()=>{filter.owner=filter.owner==='all'?selected()||'all':'all';filter.page=0;renderServices();}}},filter.owner==='all'?'仅本组织':'浏览全部可见服务'), kindPick, node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
       rows.length ? node('div', { class: 'card table-card' }, table) : node('div', { class: 'card empty', text: services.length ? '没有符合条件的服务。' : '你的组织目前看不到任何已登记的服务。' }),
       rows.length > PAGE ? pager : null,
       node('p', { class: 'note', text: '服务由签发组织在 Catalog 登记；价格以人民币发布、以 Credits 结算。点一行查看端点、计量接口，并在详情里开通。' }));
@@ -299,7 +301,7 @@
     if (subs == null) return put(listFailure ? gate('暂时读不到订阅', listFailure, loadLists) : node('div', { class: 'card empty', text: '正在读取订阅…' }));
     const active = book?.context ? orgName(book.context.activeTenantRef) : '当前组织';
     put(
-      node('div', { class: 'toolbar' }, node('span', { class: 'muted', text: `${active} 的订阅与权益。切换组织请到 User Hub。` }), node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: loadLists } }, '↻ 刷新')),
+      node('div', { class: 'toolbar' }, node('span', { class: 'muted', text: `${active} 的订阅与权益。此处仅显示付款组织的订阅。` }), node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: loadLists } }, '↻ 刷新')),
       subs.length ? node('div', { class: 'card table-card' }, node('table', { class: 'directory' },
         node('thead', {}, node('tr', {}, ['服务', '状态', '开始', '结束', '权益'].map((h) => node('th', { scope: 'col', text: h })))),
         node('tbody', {}, subs.map((x) => {
@@ -437,6 +439,7 @@
     const ctx = book?.context;
     if (!s.purchasable) return [node('p', { class: 'muted', text: '暂不可开通：服务需要已发布且签发组织的健康检查通过。' })];
     if (!ctx) return [node('p', { class: 'muted', text: '正在读取当前组织与钱包…' })];
+    if(browsing())return [node('p',{text:'浏览模式 · 如需付款，请切回 '+orgName(ctx.activeTenantRef)})];
     const metered = s.price?.fixed_amount_minor == null;
     const role = activeRole();
     if (!['owner', 'admin', 'billing'].includes(role)) return [node('p', { text: `开通由组织付款，需要当前组织（${orgName(ctx.activeTenantRef)}）的 owner、admin 或 billing 角色；你的角色是 ${role || '未知'}。` }),
@@ -490,6 +493,7 @@
 
     const q = intent.quote;
     const confirm = node('button', { type: 'button', class: 'primary', on: { click: async () => {
+      if(browsing()||book?.context.activeTenantRef!==ctx.activeTenantRef||intent.wallet!==wallet.id)return draw('付款组织或钱包已变化，请重新报价。','warn');
       confirm.disabled = true;
       try {
         const r = await ledgerRpc('catalog_confirm', { p_quote: q.id });
@@ -500,7 +504,7 @@
         const lost = !error.status || error.status >= 500;
         draw(explain(error) + (lost ? ' 确认是幂等的：同一份报价重复确认不会重复扣款。' : ''), 'warn');
       }
-    } } }, '确认结算并开通');
+    } } }, '确认由 '+orgName(ctx.activeTenantRef)+' 付款并开通');
     const items = Array.isArray(q.items) ? q.items : [];
     return [say,
       node('dl', { class: 'facts' },
@@ -553,12 +557,18 @@
     const t = e.target; if (t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     e.preventDefault(); search.focus(); search.select();
   });
-  orgSelect.addEventListener('change', () => { filter.owner = orgSelect.value; filter.page = 0; render(); });
+  window.addEventListener('catalog-scope',()=>{
+    filter.owner=selected()||'all';filter.query='';filter.kind='all';filter.page=0;
+    if(route().ref||route().order)location.hash='services';
+    else render();
+  });
+
   window.addEventListener('hashchange', render);
   // books.js re-reads the book every 30 s; redraw the list only the first time so typing is not interrupted.
   window.addEventListener('catalog-book', (e) => {
     const first = !book, org = book?.context?.activeTenantRef; book = e.detail;
-    if (first || org !== book?.context?.activeTenantRef) { if (!first) loadLists(); render(); } else hero();
+    if(first||org!==book?.context?.activeTenantRef)filter.owner=selected()||'all';
+    if (first || org !== book?.context?.activeTenantRef || ['overview','flow'].includes(route().page)) { if (!first && org!==book?.context?.activeTenantRef) loadLists(); render(); } else hero();
   });
   window.addEventListener('catalog-session-change', () => { book = null; services = subs = orders = null; load(); });
   window.addEventListener('re8ch-theme-change', () => hero());
