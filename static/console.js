@@ -76,51 +76,115 @@
     closed: (r) => { if (r.section === 'quotas' && r.id) history.replaceState(null, '', '#usage/quotas'); },
   };
 
+  let generation = 0, scopeKey = '', selectedResource = '';
+  function resetUsage() {
+    generation++;
+    resources = usage = null;
+    usageError = selectedResource = '';
+  }
+
+  function flowPanel(tenant, samples, quotas, picker) {
+    const { node, orgName } = K();
+    const refs = [...new Set([...samples, ...quotas].map(x => x.resource_ref).filter(Boolean))].sort();
+    if (!refs.includes(selectedResource)) selectedResource = refs[0] || '';
+    const selected = x => x.resource_ref === selectedResource;
+    const readings = samples.filter(selected), limits = quotas.filter(selected);
+    const panel = node('section', { class: 'card bif-flow', 'aria-label': 'Bifurcate 资源分流' });
+    const ref = selectedResource;
+    const selector = node('select', { 'aria-label': '切换资源', on: { change: e => {
+      selectedResource = e.target.value;
+      panel.replaceWith(flowPanel(tenant, samples, quotas, picker));
+      document.querySelector('.bif-flow select[aria-label="切换资源"]')?.focus();
+    } } }, refs.map(value => node('option', { value, selected: value === ref, text: value })));
+    const branch = (label, value, unit, detail) => node('div', { class: 'bf-branch' },
+      node('span', { text: label }), node('b', { text: String(value ?? '—') + ' ' + (unit || '') }), detail);
+    panel.append(node('div', { class: 'toolbar' },
+      node('strong', { text: 'Bifurcate · 资源分流' }), node('span', { class: 'grow' }), picker),
+    node('p', { class: 'muted', text: '按组织查看资源流向。区间只影响用量，配额显示最近一次采样。' }),
+    refs.length ? node('div', { class: 'bf-route' },
+      node('div', { class: 'bf-org' }, node('small', { text: '当前组织' }), node('strong', { text: orgName(tenant) })),
+      node('div', { class: 'bf-resource' }, node('label', {}, '资源 · ' + refs.length + ' 项', selector), node('code', { text: ref })),
+      node('div', { class: 'bf-meters', 'aria-live': 'polite' },
+        readings.map(x => branch(x.meter, x.quantity, x.measurement_unit, node('small', { text: x.purpose || '区间用量' }))),
+        limits.map(x => {
+          const ratio = Number(x.used) / Number(x.capacity);
+          return branch(x.meter, x.used, x.measurement_unit, node('div', {},
+            node('small', { text: '配额 ' + (x.capacity ?? '—') + ' · ' + K().when(x.observed_at) }),
+            x.used != null && Number(x.capacity) > 0 && Number.isFinite(ratio) ?
+              node('progress', { max: '1', value: String(Math.min(1, ratio)), 'aria-label': x.meter + ' 配额使用率' }) : null));
+        }))) : node('p', { text: '没有可展示的资源分支。' }),
+    node('div', { class: 'row' }, node('a', { class: 'ghost', href: '#usage/quotas' }, '管理配额'),
+      node('a', { class: 'ghost', href: '#ledger/org/accounts' }, '核对组织账本')));
+    return panel;
+  }
+
   async function loadUsage() {
+    const request = ++generation;
     const end = new Date(), start = new Date(end.getTime() - usageWindow * 3600000);
     const [u, ru, rq] = await Promise.allSettled([ledgerRpc('catalog_usage'),
       ledgerRpc('bifurcate_resource_usage', { p_start: start.toISOString(), p_end: end.toISOString() }), ledgerRpc('bifurcate_resource_quotas')]);
+    if (request !== generation) return;
     usage = u.status === 'fulfilled' ? (u.value?.items || []) : null;
-    resources = { usage: ru.status === 'fulfilled' ? ru.value?.items || [] : null, quotas: rq.status === 'fulfilled' ? rq.value?.items || [] : null };
+    resources = { allocations: rq.status === 'fulfilled' ? rq.value?.allocations : null,
+      usage: ru.status === 'fulfilled' ? ru.value?.items || [] : null, quotas: rq.status === 'fulfilled' ? rq.value?.items || [] : null };
     usageError = u.status === 'rejected' ? K().explain(u.reason) : '';
     if (location.hash === '#usage') renderUsage();
   }
   function renderUsage() {
     const { node, put, atoms, when, orgName, serviceName, gate, book } = K();
-    if (usage == null && !usageError) { put(loadingCard('正在读取用量…')); return loadUsage(); }
+
     const ctx = book()?.context, tenant = ctx?.activeTenantRef;
+    const key = JSON.stringify([ctx?.userId, tenant]);
+    if (scopeKey !== key) { resetUsage(); scopeKey = key; }
+    if (!tenant) return put(loadingCard(ctx ? '请先在 User Hub 选择组织。' : '正在确认当前组织…'));
+    if (usage == null && !usageError) { put(loadingCard('正在读取用量…')); return loadUsage(); }
     const scale = scaleOf('CREDITS');
-    const rows = usage || [];
+    const rows = (usage || []).filter(x => (x.tenantRef ?? x.tenant_ref ?? tenant) === tenant);
     const byService = new Map();
     for (const x of rows) {
       const k = x.serviceRef + '|' + x.meterCode, t = byService.get(k) || { service: x.serviceRef, meter: x.meterCode, qty: 0, credits: 0n, n: 0 };
-      t.qty += Number(x.ratedQuantity ?? x.sourceQuantity ?? 0); t.credits += BigInt(String(x.creditsAmount ?? 0)); t.n++; byService.set(k, t);
+      t.qty += Number(x.ratedQuantity ?? x.sourceQuantity ?? 0);
+      if (x.status === 'settled') {
+        if (!/^\d+$/.test(String(x.creditsAmount)) || (typeof x.creditsAmount === 'number' && !Number.isSafeInteger(x.creditsAmount))) t.unknown = true;
+        else t.credits += BigInt(x.creditsAmount);
+      }
+      t.n++; byService.set(k, t);
     }
-    const scoped = (items) => (items || []).filter((x) => !tenant || x.tenant_ref === tenant);
-    const windowPick = node('select', { 'aria-label': '资源用量区间', on: { change: (e) => { usageWindow = Number(e.target.value); usage = null; renderUsage(); } } },
+    const scoped = (items) => (items || []).filter((x) => x.tenant_ref === tenant);
+    const allocations = scoped(resources?.allocations).filter(x => x.opencost);
+    const windowPick = node('select', { 'aria-label': '资源用量区间', on: { change: (e) => { usageWindow = Number(e.target.value); usageError = ''; usage = null; renderUsage(); } } },
       [[1, '最近 1 小时'], [24, '最近 24 小时'], [168, '最近 7 天']].map(([v, t]) => { const o = node('option', { value: String(v), text: t }); o.selected = v === usageWindow; return o; }));
     put(
-      node('div', { class: 'toolbar' }, node('span', { class: 'muted', text: `${tenant ? orgName(tenant) : '当前组织'} · 切换组织请到 User Hub` }), node('span', { class: 'grow' }), windowPick,
-        node('button', { type: 'button', on: { click: () => { usage = null; renderUsage(); } } }, '↻ 刷新')),
+      node('div', { class: 'toolbar' }, node('span', { class: 'muted', text: `${tenant ? orgName(tenant) : '当前组织'} · 切换组织请到 User Hub` }), node('span', { class: 'grow' }),
+        node('button', { type: 'button', on: { click: () => { usageError = ''; usage = null; renderUsage(); } } }, '↻ 刷新')),
+      flowPanel(tenant, scoped(resources?.usage), scoped(resources?.quotas), windowPick),
+      resources?.quotas == null ? node('p', { class: 'muted', text: '暂时无法读取配额观测。' }) : null,
+      node('h3', { text: '服务结算' }),
+      node('p', { class: 'muted', text: '以下为账单接口返回的记录，不受上方资源区间影响。仅汇总已结算的 Credits，退款和待计价记录请查看明细。' }),
       usageError ? gate('暂时读不到用量', usageError, () => { usage = null; usageError = ''; renderUsage(); }) : null,
-      node('h3', { text: '按服务汇总' }),
-      byService.size ? table(['服务', '计量接口', '记录数', '计量数量', '扣除 Credits'], [...byService.values()].map((t) => node('tr', {},
+
+      byService.size ? table(['服务', '计量接口', '记录数', '计量数量', '已结算 Credits'], [...byService.values()].map((t) => node('tr', {},
         td('服务', node('b', { text: serviceName(t.service) }), node('code', { text: t.service })), td('计量接口', node('code', { text: t.meter })),
-        td('记录数', String(t.n)), td('计量数量', t.qty.toLocaleString('en-US')), td('扣除 Credits', atoms(t.credits.toString(), scale)))))
-        : node('div', { class: 'card empty', text: '当前组织还没有计量用量。' }),
+        td('记录数', String(t.n)), td('计量数量', t.qty.toLocaleString('en-US')), td('已结算 Credits', t.unknown ? '待核对' : atoms(t.credits.toString(), scale)))))
+        : usageError ? null : node('div', { class: 'card empty', text: '当前组织还没有计量用量。' }),
       rows.length ? [node('h3', { text: `最近记录（${Math.min(rows.length, 50)} / ${rows.length}）` }),
         table(['时段', '服务', '计量接口', '原始数量', '计价数量', 'Credits', '状态'], rows.slice(0, 50).map((x) => node('tr', {},
           td('时段', when(x.periodStart), node('small', { text: '至 ' + when(x.periodEnd) })), td('服务', node('code', { text: x.serviceRef })), td('计量接口', node('code', { text: x.meterCode })),
           td('原始数量', String(x.sourceQuantity ?? '—')), td('计价数量', String(x.ratedQuantity ?? '—')), td('Credits', atoms(x.creditsAmount, scale)),
           td('状态', node('span', { class: 'pill ' + (x.status === 'settled' ? 'ok' : 'muted'), text: stateText(x.status) })))))] : null,
-      node('h3', { text: 'Bifurcate 资源用量' }),
+      node('h3', { text: 'OpenCost · 命名空间分摊' }),
+      allocations.length ? table(['命名空间', 'CPU 核时', '内存字节时', '存储字节时', '截至'], allocations.map(({ namespace, opencost: x }) =>
+        node('tr', {}, td('命名空间', namespace), td('CPU 核时', x.cpuCoreHours ?? '—'),
+          td('内存字节时', x.ramByteHours ?? '—'), td('存储字节时', x.pvByteHours ?? '—'), td('截至', when(x.end)))))
+        : node('p', { class: 'muted', text: '暂无匹配的分摊数据，成本未知。' }),
+      node('h3', { text: '全部资源用量' }),
       resources?.usage == null ? node('p', { class: 'muted', text: '资源用量暂时读不到。' }) : scoped(resources.usage).length
         ? table(['资源', '指标', '用量', '单位'], scoped(resources.usage).map((x) => node('tr', {}, td('资源', node('code', { text: x.resource_ref })), td('指标', x.meter), td('用量', String(x.quantity)), td('单位', x.measurement_unit))))
         : node('div', { class: 'card empty', text: '此区间暂无已确认的资源用量。' }),
       resources?.quotas && scoped(resources.quotas).length ? [node('h3', { text: '资源配额观测' }),
         table(['资源', '指标', '已用', '配额', '单位', '采样时间'], scoped(resources.quotas).map((x) => node('tr', {},
           td('资源', node('code', { text: x.resource_ref })), td('指标', x.meter), td('已用', String(x.used)), td('配额', String(x.capacity)), td('单位', x.measurement_unit), td('采样时间', when(x.observed_at)))))] : null,
-      node('p', { class: 'note', text: '计量用量按小时以 Credits 结算；资源用量和配额观测来自平台采样，仅供核对，不直接扣款。不同计量口径请勿相加。' }));
+      node('p', { class: 'note', text: '资源观测与 OpenCost 分摊仅供核对，不直接扣款。不同单位单独列示。' }));
   }
 
   // Quotas: there is no "list my quotas" interface yet, so this browser remembers the quotas it
@@ -542,5 +606,5 @@
   }
 
   window.catalogPages = { usage: usagePage, publish: publishPage };
-  window.addEventListener('catalog-session-change', () => { usage = null; directory = undefined; quotaCache.clear(); });
+  window.addEventListener('catalog-session-change', () => { resetUsage(); directory = undefined; quotaCache.clear(); });
 })();
