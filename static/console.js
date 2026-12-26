@@ -114,7 +114,7 @@
               node('progress', { max: '1', value: String(Math.min(1, ratio)), 'aria-label': x.meter + ' 配额使用率' }) : null));
         }))) : node('p', { text: '没有可展示的资源分支。' }),
     node('div', { class: 'row' }, node('a', { class: 'ghost', href: '#usage/quotas' }, '管理配额'),
-      node('a', { class: 'ghost', href: '#ledger/org/accounts' }, '核对组织账本')));
+      node('a', { class: 'ghost', href: '#ledger/org/reports/service' }, 'Credits 分流与服务损益')));
     return panel;
   }
 

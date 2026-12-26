@@ -41,6 +41,34 @@
   }
   window.catalogLegacy={statements};
   let period, view=0, cursors=['start'];
+  function visibleOrgs() {
+    return new Set(user.memberships.filter(m=>m.status==='active' && (org==='admin'||m.tenantRef===org)).map(m=>m.tenantRef));
+  }
+
+  function organizationFlow() {
+    const flow=data.organizationFlow, scope=visibleOrgs();
+    const heading='<div class="flow-root"><b>admin</b> 集群资源根 <span>当前组织 · '+esc(org)+'</span></div>';
+    if(!flow) return heading+empty('分流数据暂不可用，服务损益见下方。');
+    const related=x=>scope.has(x.payer)||scope.has(x.payee);
+    const transfers=flow.transfers.filter(related);
+    const contracts=flow.contracts.filter(related);
+    const deps=flow.dependencies.filter(x=>scope.has(x.org));
+    const pending=flow.outstanding.filter(x=>scope.has(x.org));
+    const edge=(from,to,label,detail)=>'<li><b>'+esc(from)+'</b><span>'+esc(label)+' →</span><b>'+esc(to)+'</b><small>'+esc(detail)+'</small></li>';
+    const group=(title,rows,msg)=>'<section><h3>'+title+' · '+rows.length+'</h3>'+
+      (rows.length?'<ul>'+rows.join('')+'</ul>':empty(msg))+'</section>';
+    const relationship={requires:'必需',bundles:'捆绑',recommends:'推荐'};
+    return heading+'<p class="note">'+(org==='admin'?'仅展示你已加入且有效的组织及其交易对手。':'仅展示与当前组织相关的记录。')+
+      '资源根不改变服务归属。以下为累计记录，不随下方损益期间变化。</p><div class="org-flow">'+
+      group('跨组织 Credits',transfers.map(x=>edge(x.payer,x.payee,money(x.atoms,0)+' Credits',
+        (x.kind==='metered'?'计量净额，已扣提供方退款':labels[x.kind]||x.kind)+' · '+x.records+' 笔')),
+        '暂无直接转账或计量结算。订阅不会自动记为收入。')+
+      group('有效订阅',contracts.map(x=>edge(x.payer,x.payee,'订阅',x.service)),'暂无有效订阅。')+
+      group('服务依赖',deps.map(x=>edge(x.service,x.target,relationship[x.relationship]||x.relationship,x.org+' → '+x.provider)),
+        '暂无已声明的依赖。')+
+      group('待结算用量',pending.map(x=>edge(x.org,x.service,'提供',x.pending+' 笔未结算')),'暂无待结算记录。')+'</div>';
+  }
+
   function reports(items){
     const periods=data.periods||[], box=$('#reports');
     if(!periods.length){box.innerHTML=empty('暂无成本分摊期间。');return;}
@@ -58,16 +86,17 @@
     box.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{view=i;reports(items);});
     let rows,head,note;
     if(view===0){
-      head=['服务','分摊后损益','收入','退款','平台费','CPU','内存','网络','存储','核算状态'];
-      const byRef=new Map(scoped(p.services).map(x=>[x.ref,x]));
-      rows=items.map(s=>{
-        const x=byRef.get(s.ref)||{}, a=x.cost?.amounts;
+      head=['组织','服务','分摊后损益','收入','退款','平台费','CPU','内存','网络','存储','核算状态'];
+      const owners=visibleOrgs();
+      const byRef=new Map(p.services.filter(x=>owners.has(x.org)).map(x=>[JSON.stringify([x.org,x.ref]),x]));
+      rows=data.services.filter(s=>owners.has(s.org)).map(s=>{
+        const x=byRef.get(JSON.stringify([s.org,s.ref]))||{}, a=x.cost?.amounts;
         const flags=[!a&&'未归集',x.rate==null&&'缺折算率',x.pending>0&&x.pending+' 笔待结算',
           ...(x.cost?.gaps||[]).map(g=>g==='unpriced-node'?'设备缺价':'存储覆盖不足')].filter(Boolean);
-        return cells([s.name+(s.name===s.ref?'':' · '+s.ref),...[x.profit,x.gross,x.refunds,x.fees,
+        return cells([s.org,s.name+(s.name===s.ref?'':' · '+s.ref),...[x.profit,x.gross,x.refunds,x.fees,
           ...['5110','5120','5160','5130'].map(k=>a?(a[k]??0):null)].map(cny),flags.join(' / ')||'已分摊']);
       });
-      note='人民币元 · 北京时间 · 已结算收入按期初购入价折算，减退款、平台费及已归集成本。线路按 Pod 发送量分摊，存储按对象占用与卷申请量分摊。缺价或待结算时损益为暂估，共享开销另留。';
+      note=(org==='admin'?'损益按已授权组织分别列出，资产和现金流仅列 admin。':'')+'人民币元 · 北京时间 · 已结算收入按期初购入价折算，减退款、平台费及已归集成本。线路按 Pod 发送量分摊，存储按对象占用与卷申请量分摊。缺价或待结算时损益为暂估，共享开销另留。';
     }else if(view===1){
       head=['单位','可用资产','预留资产','期末净资产','期初净资产','期间变动'];
       rows=scoped(p.balances).map(b=>cells([b.unit,...['available','reserved','closing','opening','change'].map(k=>money(b[k],b.scale))]));
@@ -253,14 +282,14 @@
     const total=key=>rows.length?money(rows.reduce((sum,x)=>sum+BigInt(x[key]),0n),rows[0].scale):'—';
     if(!panelBox?.isConnected)return;
     const box=panelBox;
-    box.innerHTML='<section id="reports"></section><div class="line"><h2>累计结算</h2>'+(units.length?'<select aria-label="结算币种" id="currency">'+options(units.map(u=>[u,u]),currency)+'</select>':'')+'</div>'+
+    box.innerHTML=organizationFlow()+'<section id="reports"></section><div class="line"><h2>累计结算</h2>'+(units.length?'<select aria-label="结算币种" id="currency">'+options(units.map(u=>[u,u]),currency)+'</select>':'')+'</div>'+
       '<div class="stats">'+metric('净入账',total('net'))+metric('结算收入 · 4110',total('4110'))+metric('退款 · 4910',total('4910'))+metric('平台费净额',total('fee'))+'</div>'+
       '<p class="note">净入账 = 结算收入 − 退款 − 平台费净额。未分摊的设备、网络等成本不计入此处。</p>'+
       '<div class="line"><h2>公开服务 <span>'+items.length+'</span></h2><input type="search" id="search" placeholder="搜索名称或服务标识" aria-label="搜索服务"></div><div id="rows"></div><div class="line"><h2>组织资源</h2><button id="usage">核对配额与用量</button></div><section id="usage-panel"></section>';
     if (org === 're8ch' && user.activeTenantRef === org) {
       const images = document.createElement('section');
       images.id = 'images';
-      box.prepend(images);
+      box.append(images);
       renderImages(images);
       const access = document.createElement('section');
       access.id = 'harbor-access';

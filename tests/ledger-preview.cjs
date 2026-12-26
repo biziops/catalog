@@ -13,6 +13,20 @@ const context = { userId: 'u-demo', activeTenantRef: 'demo-org', memberships: [{
 const wallets = { context, asOf: '2026-12-21T05:00:00Z', journal: [], services: [], periods: [],
   wallets: [{ id: 'w-personal', ownerKind: 'personal', ownerRef: 'u-demo', unit: 'CREDITS', scale: 0, atoms: '1200', reserved: '300' },
     { id: 'w-org', ownerKind: 'organization', ownerRef: 'demo-org', unit: 'CREDITS', scale: 0, atoms: '8200', reserved: '450' }] };
+if (mode === 'org') {
+  context.activeTenantRef = 'admin';
+  context.memberships.push({tenantRef:'admin',displayName:'admin',status:'active',role:'admin'});
+  wallets.organizationFlow = {
+    contracts: [{payer:'demo-org',payee:'provider',service:'compute'}],
+    transfers: [{payer:'demo-org',payee:'provider',kind:'metered',atoms:'24',records:2},
+      {payer:'outside',payee:'hidden',kind:'metered',atoms:'999',records:1}],
+    dependencies: [{org:'demo-org',service:'app',target:'compute',provider:'provider',relationship:'requires'}],
+    outstanding: [{org:'demo-org',service:'app',pending:3}],
+  };
+  wallets.services = [{org:'demo-org',ref:'app',name:'Demo',statements:[]}];
+  wallets.periods = [{start:'2026-12-24T16:00:00Z',end:'2026-12-25T16:00:00Z',balances:[],cash:[],
+    services:[{org:'demo-org',ref:'app',profit:'-1.25',rate:'0.01',gross:'0',fees:'0',refunds:'0',cost:{amounts:{5110:'1.25'}}}]}];
+}
 const register = ex.book_register.response;
 const more = Array.from({ length: 9 }, (_, i) => ({ ...register.items[0], tx: register.items[0].tx.slice(0, -2) + String(10 + i), split: 's' + i,
   posted: new Date(Date.parse('2026-12-19T09:00:00Z') - i * 36e5 * 7).toISOString(), num: String(1000 - i).padStart(20, '0'),
@@ -41,7 +55,9 @@ const answers = {
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 (async () => {
   const browser = await chromium.launch();
-  for (const [name, w, theme, hash] of mode === 'flow' ? [
+  for (const [name, w, theme, hash] of mode === 'org' ? [
+    ['org', 1440, 'light', '#ledger/org/reports/service'], ['phone', 390, 'dark', '#ledger/org/reports/service']
+  ] : mode === 'flow' ? [
     ['usage', 1440, 'light', '#usage'], ['usage-mobile', 390, 'dark', '#usage']
   ] : [
     ['accounts-light', 1440, 'light', '#ledger/org/accounts'], ['accounts-dark', 1440, 'dark', '#ledger/org/accounts'],
@@ -78,6 +94,13 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
     }
     await page.screenshot({ path: path.join(out, (mode ? mode + '-' : '') + name + '.png'), fullPage: true });
     console.log(name, page.url().replace('http://catalog.test/', ''));
+    if (mode === 'org') {
+      const assert = require('node:assert/strict');
+      const panel = await page.locator('#panel').innerText();
+      for (const value of ['24 Credits','必需','3 笔未结算','-1.25']) assert.ok(panel.includes(value), value);
+      assert.ok(!panel.includes('hidden'));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
     if (mode === 'flow') {
       const assert = require('node:assert/strict');
       assert.equal(await page.locator('.bf-branch').count(), 3);
