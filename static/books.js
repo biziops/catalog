@@ -36,7 +36,12 @@
   function statements(panel){
     panelBox=panel;
     if(!data){panel.innerHTML=empty('正在读取账本…');return;}
-    org=user.activeTenantRef;
+    const active=user.memberships.filter(m=>m.status==='active');
+    if(!active.some(m=>m.tenantRef===org)){
+      org=active.find(m=>m.tenantRef===user.activeTenantRef)?.tenantRef||active[0]?.tenantRef;
+      query='';currency=null;
+    }
+    if(!org){panel.innerHTML=empty('暂无可查看的组织。');return;}
     services(data.services.filter(s=>s.org===org));
   }
   window.catalogLegacy={statements};
@@ -47,7 +52,7 @@
 
   function organizationFlow() {
     const flow=data.organizationFlow, scope=visibleOrgs();
-    const heading='<div class="flow-root"><b>admin</b> 集群资源根 <span>当前组织 · '+esc(org)+'</span></div>';
+    const heading='<div class="flow-root"><b>admin</b> 集群资源根 <span>查看组织 · '+esc(org)+'</span></div>';
     if(!flow) return heading+empty('分流数据暂不可用，服务损益见下方。');
     const related=x=>scope.has(x.payer)||scope.has(x.payee);
     const transfers=flow.transfers.filter(related);
@@ -58,7 +63,7 @@
     const group=(title,rows,msg)=>'<section><h3>'+title+' · '+rows.length+'</h3>'+
       (rows.length?'<ul>'+rows.join('')+'</ul>':empty(msg))+'</section>';
     const relationship={requires:'必需',bundles:'捆绑',recommends:'推荐'};
-    return heading+'<p class="note">'+(org==='admin'?'仅展示你已加入且有效的组织及其交易对手。':'仅展示与当前组织相关的记录。')+
+    return heading+'<p class="note">'+(org==='admin'?'仅展示你已加入且有效的组织及其交易对手。':'仅展示与所选组织相关的记录。')+
       '资源根不改变服务归属。以下为累计记录，不随下方损益期间变化。</p><div class="org-flow">'+
       group('跨组织 Credits',transfers.map(x=>edge(x.payer,x.payee,money(x.atoms,0)+' Credits',
         (x.kind==='metered'?'计量净额，已扣提供方退款':labels[x.kind]||x.kind)+' · '+x.records+' 笔')),
@@ -364,17 +369,27 @@
   }
 
   function services(items){
-    const statements=items.flatMap(s=>s.statements);
-    const units=Array.from(new Set(statements.map(x=>x.unit)));
+    const entries=items.flatMap(s=>s.statements);
+    const units=Array.from(new Set(entries.map(x=>x.unit)));
     if(!units.includes(currency)) currency=units[0];
-    const rows=statements.filter(x=>x.unit===currency);
+    const rows=entries.filter(x=>x.unit===currency);
     const total=key=>rows.length?money(rows.reduce((sum,x)=>sum+BigInt(x[key]),0n),rows[0].scale):'—';
     if(!panelBox?.isConnected)return;
     const box=panelBox;
-    box.innerHTML='<section id="reports"></section><details><summary>组织流水与待结算明细</summary>'+organizationFlow()+'</details><div class="line"><h2>累计结算</h2>'+(units.length?'<select aria-label="结算币种" id="currency">'+options(units.map(u=>[u,u]),currency)+'</select>':'')+'</div>'+
+    const choices=user.memberships.filter(m=>m.status==='active').map(m=>[m.tenantRef,
+      (m.displayName&&m.displayName!==m.tenantRef?m.displayName+' · ':'')+m.tenantRef+(m.tenantRef==='admin'?'（根视图）':'')]);
+    box.innerHTML='<div class="line"><label>查看组织　<select id="report-org" aria-label="查看组织">'+options(choices,org)+'</select></label>'+
+      '<small>仅切换服务报表 · 付款组织不变</small></div><section id="reports"></section><details><summary>组织流水与待结算明细</summary>'+organizationFlow()+'</details><div class="line"><h2>累计结算</h2>'+(units.length?'<select aria-label="结算币种" id="currency">'+options(units.map(u=>[u,u]),currency)+'</select>':'')+'</div>'+
       '<div class="stats">'+metric('净入账',total('net'))+metric('结算收入 · 4110',total('4110'))+metric('退款 · 4910',total('4910'))+metric('平台费净额',total('fee'))+'</div>'+
       '<p class="note">净入账 = 结算收入 − 退款 − 平台费净额。未分摊的设备、网络等成本不计入此处。</p>'+
       '<div class="line"><h2>公开服务 <span>'+items.length+'</span></h2><input type="search" id="search" placeholder="搜索名称或服务标识" aria-label="搜索服务"></div><div id="rows"></div><div class="line"><h2>组织资源</h2><button id="usage">核对配额与用量</button></div><section id="usage-panel"></section>';
+    $('#report-org').onchange=e=>{
+      const selected=choices[e.target.value]?.[0];
+      if(!selected||!user?.memberships.some(m=>m.status==='active'&&m.tenantRef===selected))return;
+      org=selected;query='';currency=null;
+      statements(box);
+      $('#report-org')?.focus({preventScroll:true});
+    };
     if (org === 're8ch' && user.activeTenantRef === org) {
       const images = document.createElement('section');
       images.id = 'images';
@@ -411,8 +426,10 @@
       const d=await ledgerRpc('billing_wallets'),u=d.context;
       if(version!==generation)return;
       if(!u?.userId||!Array.isArray(u.memberships)||!d.asOf||!Array.isArray(d.journal)||!Array.isArray(d.services))throw Error('invalid book');
+      if(user?.userId!==u.userId||user?.activeTenantRef!==u.activeTenantRef)org=null;
+      const revoked=org&&!u.memberships.some(m=>m.status==='active'&&m.tenantRef===org);
       user=u;data=d;render();
-      if(panelBox?.isConnected&&!document.querySelector('#images button:disabled, #harbor-access button:disabled, #panel :focus'))statements(panelBox);
+      if(panelBox?.isConnected&&(revoked||!org||!document.querySelector('#images button:disabled, #harbor-access button:disabled, #panel :focus')))statements(panelBox);
       window.dispatchEvent(new CustomEvent('catalog-book',{detail:d}));
     }catch(e){
       if(version!==generation)return;
