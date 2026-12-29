@@ -137,6 +137,46 @@ paths:
         '200': {description: Existing instance. Check ready and phase before use.}
         '202': {description: Request submitted. Repeat with the same service and size to check readiness.}
         default: {description: Request rejected or database provider unavailable}
+  /catalog/v1/workloads/desktop:
+    post:
+      operationId: desktopWorkload
+      tags: [publishing]
+      summary: Manage a private Linux desktop for a registered re8ch service
+      description: |
+        Create a halted VM. Read status before changing power state or deleting a stopped VM.
+        Pass the observed UID for mutations. Deletion retains profile data. Poll status for
+        completion. A running guest does not prove browser or sign-in readiness.
+      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, action]
+              properties:
+                serviceRef: {type: string, maxLength: 128, pattern: '^re8ch/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$'}
+                action: {type: string, enum: [create, status, start, stop, delete]}
+                expectedUid: {type: string, format: uuid}
+              oneOf:
+                - properties: {action: {enum: [create, status]}}
+                  not: {required: [expectedUid]}
+                - properties: {action: {enum: [start, stop, delete]}}
+                  required: [expectedUid]
+      responses:
+        '200':
+          description: Observed desktop state
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DesktopState'}
+        '202':
+          description: Desktop operation accepted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DesktopState'}
+        default:
+          description: Invalid request, missing grant, stale UID or runtime unavailable
   /catalog/v1/workloads/deploy:
     post:
       operationId: deployWorkload
@@ -999,6 +1039,18 @@ components:
       required: true
       schema: {type: string, format: uuid, pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'}
   schemas:
+    DesktopState:
+      type: object
+      additionalProperties: false
+      required: [tenantRef, serviceRef, namespace, name, phase, uid, ready]
+      properties:
+        tenantRef: {type: string, const: re8ch}
+        serviceRef: {$ref: '#/components/schemas/ServiceRef'}
+        namespace: {type: string, const: re8ch-desktop}
+        name: {type: string, pattern: '^catalog-[a-f0-9]{24}$'}
+        uid: {type: string, description: Empty only when absent.}
+        phase: {type: string, enum: [Provisioning, Stopped, Starting, Running, Stopping, Deleting, Absent, Error]}
+        ready: {type: boolean}
     BuildInputs:
       allOf:
         - $ref: '#/components/schemas/WorkloadInputs'
