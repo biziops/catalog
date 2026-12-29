@@ -509,6 +509,7 @@
       node('header', {}, node('div', {}, node('h2', { id: 'sheet-title', text: s.name || ref }), node('code', { text: ref })), closeButton()),
       node('div', { class: 'row' }, node('span', { class: 'pill ' + (tone === 'ok' ? 'ok' : tone === 'warn' ? 'warn' : 'muted'), text: label }),
         node('span', { class: 'pill muted', text: s.price ? `价格 v${s.price.version}` : '未发布价格' }), node('a', { class: 'pill muted', href: '#services/' + encodeURIComponent(ref) }, '在目录中查看')),
+      desktopControls(s, access, node),
       node('nav', { class: 'edit-steps', 'aria-label': '发布步骤' }, ['基本信息', '价格', '依赖', '接口操作', '发布'].map((t, i) => node('a', { href: '#edit-' + i, on: { click: (e) => { e.preventDefault(); sheet.querySelector('#edit-' + i)?.scrollIntoView({ behavior: 'smooth' }); } } }, `${i + 1}. ${t}`))),
 
       node('h3', { id: 'edit-0', text: '1. 基本信息' }),

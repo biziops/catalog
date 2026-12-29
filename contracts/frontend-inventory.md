@@ -9,6 +9,7 @@
 | catalog-bff | GET | `listResources` | catalog-bff · `listResources` | static/console.js |
 | catalog-bff | PATCH | `updateService` | catalog-bff · `updateService` | static/console.js |
 | catalog-bff | POST | `createResource` | catalog-bff · `createResource` | static/console.js |
+| catalog-bff | POST | `desktopWorkload` | catalog-bff · `desktopWorkload` | static/desktop.js |
 | catalog-bff | POST | `publishService` | catalog-bff · `publishService` | static/console.js |
 | catalog-bff | POST | `publishServicePrice` | catalog-bff · `publishServicePrice` | static/console.js |
 | catalog-bff | POST | `putServiceDependency` | catalog-bff · `putServiceDependency` | static/console.js |
@@ -50,7 +51,6 @@
 - catalog-bff · `confirmQuote`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `createBuild`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `deployWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
-- catalog-bff · `desktopWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `ensureServiceDatabase`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `exposeWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `finishQuote`：见 openapi/catalog-bff.yaml 的 x-frontend.reason

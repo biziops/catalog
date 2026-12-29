@@ -30,3 +30,64 @@ const b = publishAccess({ activeTenantRef: 'home', memberships: context.membersh
 for (const stage of ['register', 'details', 'price', 'interfaces', 'publish']) assert(b.can(stage, 'home', 'app:legacy'), stage);
 assert(!b.can('price', 'team', 'team/tools/a'));
 assert.deepEqual(publishAccess(null, null).owners(), []);
+
+async function testDesktopControls() {
+  const controls = require('../static/desktop.js');
+  const ref = 're8ch/merchant/desktop-a';
+  const uid = 'b8aadd00-8dde-45c6-b462-54e7ba729aa9';
+  const service = { service_ref: ref, owner_tenant_ref: 're8ch' };
+  const membership = { activeTenantRef: 're8ch', memberships: [seat('re8ch', 'operator')] };
+  const permissions = [{ tenantRef: 're8ch', role: 'member', permissions: [grant('catalog/re8ch/merchant/workload')] }];
+  const access = publishAccess(membership, permissions);
+  assert(access.any('re8ch', ref));
+  assert(!access.desktop('re8ch', 're8ch/merchant/unrelated'));
+  assert(!access.desktop('other', ref));
+  assert(!publishAccess(membership, []).desktop('re8ch', ref));
+  assert(!publishAccess({ ...membership, activeTenantRef: 'other' }, permissions).desktop('re8ch', ref));
+  assert.equal(controls(service, a), '');
+  const node = (tag, attrs, ...children) => ({
+    tag, attrs, children, append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; }
+  });
+  let phase = 'Absent', approval = false;
+  const calls = [];
+  global.window = { confirm: (message) => approval && message.includes(ref) };
+  global.catalogApi = async (op, { body }) => {
+    assert.equal(op, 'desktopWorkload');
+    calls.push(body);
+    return { serviceRef: ref, tenantRef: 're8ch', namespace: 're8ch-desktop', phase, uid: phase === 'Absent' ? '' : uid };
+  };
+  const panel = controls(service, access, node);
+  const buttons = panel.children.at(-1);
+  const click = (label) => buttons.children.find((btn) => btn.attrs.text === label).attrs.on.click();
+  const labels = () => buttons.children.map((btn) => btn.attrs.text);
+  await click('查询状态');
+  phase = 'Provisioning';
+  await click('创建桌面');
+  assert.deepEqual(calls.at(-1), { serviceRef: ref, action: 'create' });
+  assert.deepEqual(labels(), ['查询状态']);
+  phase = 'Stopped';
+  await click('查询状态');
+  await click('删除虚拟机');
+  assert.equal(calls.length, 3);
+  phase = 'Starting';
+  await click('启动桌面');
+  assert.deepEqual(calls.at(-1), { serviceRef: ref, action: 'start', expectedUid: uid });
+  phase = 'Running';
+  await click('查询状态');
+  assert.deepEqual(labels(), ['查询状态', '关闭桌面']);
+  phase = 'Stopping';
+  await click('关闭桌面');
+  assert.deepEqual(calls.at(-1), { serviceRef: ref, action: 'stop', expectedUid: uid });
+  phase = 'Stopped';
+  await click('查询状态');
+  approval = true;
+  phase = 'Deleting';
+  await click('删除虚拟机');
+  assert.deepEqual(calls.at(-1), { serviceRef: ref, action: 'delete', expectedUid: uid });
+  global.catalogApi = async () => ({ serviceRef: ref, tenantRef: 'other', phase: 'Stopped', uid });
+  await click('查询状态');
+  assert.deepEqual(labels(), ['查询状态']);
+}
+
+testDesktopControls().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -30,10 +30,13 @@ function publishAccess(context, organizations) {
     .filter((org) => seat(org) === 'admin' || registerProjects(org).length)
     .sort((a, b) => (b === active) - (a === active));
 
+  const desktop = (org, ref) => active === 're8ch' && org === active &&
+    /^re8ch\/merchant\/desktop-[a-z0-9][a-z0-9_-]*$/.test(ref) && can('workload', org, ref);
+
   return {
-    active, can, owners, registerProjects,
+    desktop, active, can, owners, registerProjects,
     role: seat,
-    any: (org, ref) => ['details', 'price', 'interfaces', 'publish'].some((stage) => can(stage, org, ref)),
+    any: (org, ref) => desktop(org, ref) || ['details', 'price', 'interfaces', 'publish'].some((stage) => can(stage, org, ref)),
     // Sent only for another organization's service: the BFF defaults to the active one.
     owner: (org) => org && org !== active ? org : undefined,
   };
