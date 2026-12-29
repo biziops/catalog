@@ -22,6 +22,7 @@ type route struct {
 
 func (s *Server) routes() []route {
 	routes := []route{
+		{"POST", "/catalog/v1/workloads/codex-owner", "codexOwnerWorkload", s.codexOwner},
 		{"POST", "/catalog/v1/workloads/desktop", "desktopWorkload", s.desktop},
 		{"POST", "/catalog/v1/runtime/registry", "prepareBuildRegistry", s.prepareRegistry},
 		{"GET", "/catalog/v1/runtime", "getServiceRuntime", s.runtimeInfo},

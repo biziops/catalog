@@ -206,6 +206,10 @@ func (s *Server) workload(action string) http.HandlerFunc {
 				return
 			}
 		}
+		if ns == ownerNS || ref == ownerService {
+			reply(w, fail(403, "private owner operation required"))
+			return
+		}
 		var revision workloadRevision
 		var previewInputs bool
 		if action == "deploy" || action == "update" {
