@@ -146,7 +146,7 @@ paths:
         Create a halted VM. Read status before changing power state or deleting a stopped VM.
         Pass the observed UID for mutations. Deletion retains profile data. Poll status for
         completion. A running guest does not prove browser or sign-in readiness.
-      x-frontend: {called: false, reason: Available to authenticated API consumers.}
+      x-frontend: {called: true}
       requestBody:
         required: true
         content:
