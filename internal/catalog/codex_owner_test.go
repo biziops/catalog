@@ -16,12 +16,12 @@ var pinnedOwnerImage = "ghcr.io/8iops/merchant-codex@sha256:" + strings.Repeat("
 
 func TestOwnerDisabledAndScoped(t *testing.T) {
 	c := identityContext{UserID: ownerID, ActiveTenantRef: "re8ch", Memberships: []membership{{TenantRef: "re8ch", Role: "admin", Status: "active"}}}
-	for _, cfg := range []Config{{}, {CodexOwnerSubject: ownerID, CodexOwnerImage: "ghcr.io/8iops/merchant-codex:latest"}, {CodexOwnerSubject: desktopUID, CodexOwnerImage: pinnedOwnerImage}} {
+	for _, cfg := range []Config{{}, {CodexOwnerSubjectDigest: ownerSubjectDigest(ownerID), CodexOwnerImage: "ghcr.io/8iops/merchant-codex:latest"}, {CodexOwnerSubjectDigest: ownerSubjectDigest(desktopUID), CodexOwnerImage: pinnedOwnerImage}} {
 		if New(cfg, nil).ownerEnabled(c) {
 			t.Fatal("unverified identity or digest")
 		}
 	}
-	s := New(Config{CodexOwnerSubject: ownerID, CodexOwnerImage: pinnedOwnerImage}, nil)
+	s := New(Config{CodexOwnerSubjectDigest: ownerSubjectDigest(ownerID), CodexOwnerImage: pinnedOwnerImage}, nil)
 	if !s.ownerEnabled(c) {
 		t.Fatal("missing owner")
 	}
@@ -69,7 +69,7 @@ func TestOwnerNativeRequests(t *testing.T) {
 		{"preview", true, 200, 2, 2, 0}, {"create", true, 202, 2, 2, 2}, {"status", true, 200, 2, 0, 0}, {"create", false, 409, 0, 0, 0}, {"expose", true, 400, 0, 0, 0},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
-			s := New(Config{CodexOwnerSubject: ownerID, CodexOwnerImage: pinnedOwnerImage, IdentityUserURL: "https://identity.test/user", IdentityRestURL: "https://identity.test", BillingROURL: "https://billing.test", BillingROToken: "test"}, http.NotFoundHandler())
+			s := New(Config{CodexOwnerSubjectDigest: ownerSubjectDigest(ownerID), CodexOwnerImage: pinnedOwnerImage, IdentityUserURL: "https://identity.test/user", IdentityRestURL: "https://identity.test", BillingROURL: "https://billing.test", BillingROToken: "test"}, http.NotFoundHandler())
 			reads, plans, writes := 0, 0, 0
 			s.client.Transport = runtimeTransport(func(req *http.Request) (*http.Response, error) {
 				var data string
@@ -135,5 +135,17 @@ func TestOwnerNativeRequests(t *testing.T) {
 				t.Fatalf("code %d %s reads/plans/writes %d/%d/%d", w.Code, w.Body.String(), reads, plans, writes)
 			}
 		})
+	}
+}
+
+func TestOwnerReleaseBindingCannotBeOverridden(t *testing.T) {
+	t.Setenv("CATALOG_CODEX_OWNER_SUBJECT", ownerID)
+	t.Setenv("CATALOG_CODEX_OWNER_IMAGE", pinnedOwnerImage)
+	cfg := ConfigFromEnv()
+	if len(cfg.CodexOwnerSubjectDigest) != 64 || cfg.CodexOwnerSubjectDigest != reviewedOwnerDigest || cfg.CodexOwnerImage != reviewedOwnerImage || !ownerImage.MatchString(cfg.CodexOwnerImage) {
+		t.Fatal("release binding drift")
+	}
+	if New(cfg, nil).ownerEnabled(identityContext{UserID: ownerID, ActiveTenantRef: "re8ch", Memberships: []membership{{TenantRef: "re8ch", Role: "admin", Status: "active"}}}) {
+		t.Fatal("arbitrary admin accepted")
 	}
 }

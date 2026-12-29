@@ -1,6 +1,8 @@
 package catalog
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"regexp"
@@ -10,10 +12,20 @@ import (
 const ownerService = "re8ch/merchant/codex-owner"
 const ownerNS = "re8ch-merchant-owner"
 
+// The image-only release binds the existing Portal identity. Rotations require
+// a reviewed release, never an environment override or a caller-supplied ID.
+const reviewedOwnerDigest = "eca1745a63645c7773d610f4457c35db7e88a2b1c4fa7f9453c308a06deaad8f"
+const reviewedOwnerImage = "ghcr.io/8iops/merchant-codex@sha256:03f57ab4e09c1dc06721c31a5dc132150d7b7681109b89f6055396a26f2559ad"
+
+func ownerSubjectDigest(id string) string {
+	digest := sha256.Sum256([]byte(ownerService + ":v1:" + id))
+	return hex.EncodeToString(digest[:])
+}
+
 var ownerImage = regexp.MustCompile(`^ghcr\.io/8iops/merchant-codex@sha256:[a-f0-9]{64}$`)
 
 func (s *Server) ownerEnabled(ctx identityContext) bool {
-	return ctx.ActiveTenantRef == "re8ch" && roles(ctx, "admin") && uuidPattern.MatchString(ctx.UserID) && ctx.UserID == s.cfg.CodexOwnerSubject && ownerImage.MatchString(s.cfg.CodexOwnerImage)
+	return ctx.ActiveTenantRef == "re8ch" && roles(ctx, "admin") && uuidPattern.MatchString(ctx.UserID) && ownerSubjectDigest(ctx.UserID) == s.cfg.CodexOwnerSubjectDigest && ownerImage.MatchString(s.cfg.CodexOwnerImage)
 }
 
 // The dedicated namespace, private RBD claim, service account and effective
