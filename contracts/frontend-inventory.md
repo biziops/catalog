@@ -8,6 +8,7 @@
 | catalog-bff | GET | `getContext` | catalog-bff · `getContext` | static/console.js |
 | catalog-bff | GET | `listResources` | catalog-bff · `listResources` | static/console.js |
 | catalog-bff | PATCH | `updateService` | catalog-bff · `updateService` | static/console.js |
+| catalog-bff | POST | `codexOwnerWorkload` | catalog-bff · `codexOwnerWorkload` | static/desktop.js |
 | catalog-bff | POST | `createResource` | catalog-bff · `createResource` | static/console.js |
 | catalog-bff | POST | `desktopWorkload` | catalog-bff · `desktopWorkload` | static/desktop.js |
 | catalog-bff | POST | `publishService` | catalog-bff · `publishService` | static/console.js |
@@ -48,7 +49,6 @@
 ## 不由页面调用的操作
 
 - catalog-bff · `authorizeInlineBuild`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
-- catalog-bff · `codexOwnerWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `confirmQuote`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `createBuild`：见 openapi/catalog-bff.yaml 的 x-frontend.reason
 - catalog-bff · `deployWorkload`：见 openapi/catalog-bff.yaml 的 x-frontend.reason

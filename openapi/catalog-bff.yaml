@@ -143,7 +143,7 @@ paths:
       tags: [publishing]
       summary: Preview, create or inspect the private re8ch owner workload
       description: Disabled until the operator pins the owner and verified image after approving dedicated storage, namespace isolation and Portal-only network policy. Availability does not prove login or tool access.
-      x-frontend: {called: false, reason: Private authenticated owner API.}
+      x-frontend: {called: true}
       requestBody:
         required: true
         content:

@@ -109,6 +109,39 @@ async function testDesktopControls() {
   global.catalogApi = async () => ({ serviceRef: ref, tenantRef: 'other', phase: 'Stopped', uid });
   await click('查询状态');
   assert.deepEqual(labels(), ['查询状态']);
+  const privateRef = 're8ch/merchant/codex-owner';
+  const ownerService = { service_ref: privateRef, owner_tenant_ref: 're8ch' };
+  const admin = publishAccess({ activeTenantRef: 're8ch', memberships: [seat('re8ch', 'admin')] }, []);
+  assert.equal(controls(ownerService, access, node), '');
+  assert.equal(controls({ ...ownerService, owner_tenant_ref: 'admin' }, admin, node), '');
+  const ownerPanel = controls(ownerService, admin, node);
+  const row = ownerPanel.children[2];
+  const ownerActions = () => row.children.map((x) => x.attrs.text);
+  const invoke = (n) => row.children[n].attrs.on.click();
+  const result = { serviceRef: privateRef, name: 'catalog-8730a939f4e5fc173bc9b708',
+    namespace: 're8ch-merchant-owner', image: 'ghcr.io/8iops/merchant-codex@sha256:' + 'a'.repeat(64),
+    available: false, present: false };
+  const sent = [];
+  global.catalogApi = async (op, { body }) => {
+    assert.equal(op, 'codexOwnerWorkload');
+    assert.deepEqual(body, { serviceRef: privateRef, action: body.action });
+    sent.push(body.action);
+    return { ...result, applied: body.action === 'create' };
+  };
+  await invoke(0);
+  assert.deepEqual(ownerActions(), ['查询状态', '预览配置']);
+  await invoke(1);
+  assert.deepEqual(ownerActions(), ['查询状态', '创建专属工作负载']);
+  const create = row.children[1].attrs.on.click;
+  await Promise.all([create(), create()]);
+  await create();
+  assert.deepEqual(sent, ['status', 'preview', 'create']);
+  result.available = result.present = true;
+  await invoke(0);
+  assert.deepEqual(ownerActions(), ['查询状态', '打开商家工作台']);
+  result.namespace = 'foreign';
+  await invoke(0);
+  assert.deepEqual(ownerActions(), ['查询状态']);
 }
 
 testDesktopControls().catch((error) => { console.error(error); process.exitCode = 1; });
