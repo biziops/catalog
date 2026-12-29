@@ -18,7 +18,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ref, _, a := obj.str("serviceRef", true, false, checkServiceRef)
-	action, _, b := obj.str("action", true, false, oneOf("create", "status", "start", "stop", "delete"))
+	action, _, b := obj.str("action", true, false, oneOf("create", "status", "start", "stop", "delete", "network_attach", "network_detach"))
 	if e := first(a, b); e != nil {
 		reply(w, e)
 		return
@@ -30,6 +30,23 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	if e := first(e, obj.done()); e != nil {
 		reply(w, e)
 		return
+	}
+	mode := ""
+	switch action {
+	case "network_attach":
+		mode = "google-relay"
+	case "network_detach":
+		mode = "offline"
+	}
+	if mode != "" {
+		if ref != "re8ch/merchant/desktop-a" {
+			reply(w, fail(403, "network migration unavailable for this service"))
+			return
+		}
+		if expected != strings.ToLower(expected) || expected == "00000000-0000-0000-0000-000000000000" {
+			reply(w, fail(400, "expectedUid must be a canonical nonzero UUID"))
+			return
+		}
 	}
 	owner := ctx.ActiveTenantRef
 	parts := strings.Split(ref, "/")
@@ -68,7 +85,15 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	if action == "status" {
 		status = http.StatusOK
 	}
-	write(w, status, workloadObject{"tenantRef": owner, "serviceRef": ref, "namespace": ns, "name": name, "uid": uid, "phase": phase, "ready": ready})
+	out := workloadObject{"tenantRef": owner, "serviceRef": ref, "namespace": ns, "name": name, "uid": uid, "phase": phase, "ready": ready}
+	if mode != "" {
+		if row["networkMode"] != mode {
+			reply(w, fail(502, "unconfirmed desktop network mode"))
+			return
+		}
+		out["networkMode"] = mode
+	}
+	write(w, status, out)
 }
 
 func desktopPhase(action, phase string) bool {
@@ -76,7 +101,7 @@ func desktopPhase(action, phase string) bool {
 	case "Provisioning":
 		return action == "status" || action == "create"
 	case "Stopped":
-		return action == "status" || action == "create" || action == "stop"
+		return action == "status" || action == "create" || action == "stop" || action == "network_attach" || action == "network_detach"
 	case "Starting", "Running":
 		return action == "status" || action == "start"
 	case "Stopping":

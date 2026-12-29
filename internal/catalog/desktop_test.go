@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-const desktopRef = "re8ch/merchant/metricool-a"
+const desktopRef = "re8ch/merchant/desktop-a"
 const desktopUID = "bc45594c-6a71-4fab-82fc-c285d7792bc6"
 
 func desktopFixture(t *testing.T, owner, role string, registered bool, executor func(workloadObject) workloadObject) func(string) *httptest.ResponseRecorder {
@@ -134,6 +134,39 @@ func TestDesktopRejectsUnconfirmedMutation(t *testing.T) {
 		w := call(`{"serviceRef":"` + desktopRef + `","action":"delete","expectedUid":"` + desktopUID + `"}`)
 		if w.Code != 502 {
 			t.Fatal(key, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestDesktopNetworkMigration(t *testing.T) {
+	for action, mode := range map[string]string{"network_attach": "google-relay", "network_detach": "offline"} {
+		raw := fmt.Sprintf(`{"serviceRef":%q,"action":%q,"expectedUid":%q}`, desktopRef, action, desktopUID)
+		deny := desktopFixture(t, "re8ch", "admin", true, nil)
+		for _, invalid := range []string{
+			strings.Replace(raw, desktopRef, "re8ch/merchant/metricool-a", 1),
+			strings.Replace(raw, desktopUID, strings.ToUpper(desktopUID), 1),
+			strings.Replace(raw, desktopUID, "00000000-0000-0000-0000-000000000000", 1),
+			strings.Replace(raw, `,"expectedUid":"`+desktopUID+`"`, "", 1),
+			strings.TrimSuffix(raw, "}") + `,"networkMode":"custom"}`,
+		} {
+			if w := deny(invalid); w.Code != 400 && w.Code != 403 {
+				t.Fatal(invalid, w.Code)
+			}
+		}
+		for _, tc := range []struct {
+			phase, observed string
+			code            int
+		}{{"Stopped", mode, 202}, {"Stopped", "", 502}, {"Running", mode, 502}, {"Stopped", "foreign", 502}} {
+			call := desktopFixture(t, "re8ch", "admin", true, func(args workloadObject) workloadObject {
+				if len(args) != 5 || args["expected_uid"] != desktopUID || args["action"] != action || args["service_ref"] != desktopRef {
+					t.Fatal(args)
+				}
+				return workloadObject{"tenantRef": "re8ch", "namespace": args["namespace"], "name": args["name"], "serviceRef": desktopRef, "uid": desktopUID, "phase": tc.phase, "ready": false, "networkMode": tc.observed}
+			})
+			w := call(raw)
+			if w.Code != tc.code || (tc.code == 202 && !strings.Contains(w.Body.String(), `"networkMode":"`+mode+`"`)) {
+				t.Fatal(tc, w.Code, w.Body.String())
+			}
 		}
 	}
 }

@@ -49,13 +49,13 @@ async function testDesktopControls() {
     tag, attrs, children, append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; }
   });
-  let phase = 'Absent', approval = false;
+  let phase = 'Absent', approval = false, networkMode;
   const calls = [];
   global.window = { confirm: (message) => approval && message.includes(ref) };
   global.catalogApi = async (op, { body }) => {
     assert.equal(op, 'desktopWorkload');
     calls.push(body);
-    return { serviceRef: ref, tenantRef: 're8ch', namespace: 're8ch-desktop', phase, uid: phase === 'Absent' ? '' : uid };
+    return { serviceRef: ref, tenantRef: 're8ch', namespace: 're8ch-desktop', phase, networkMode, uid: phase === 'Absent' ? '' : uid };
   };
   const panel = controls(service, access, node);
   const buttons = panel.children.at(-1);
@@ -69,7 +69,28 @@ async function testDesktopControls() {
   phase = 'Stopped';
   await click('查询状态');
   await click('删除虚拟机');
+  await click('离线升级鼠标定位');
+  await click('接入 Google 受控网络');
   assert.equal(calls.length, 3);
+  approval = true;
+  await click('离线升级鼠标定位');
+  assert.match(panel.children.at(-2).textContent, /未能确认/);
+  await click('查询状态');
+  networkMode = 'offline';
+  await click('离线升级鼠标定位');
+  assert.deepEqual(calls.at(-1), { serviceRef: ref, action: 'network_detach', expectedUid: uid });
+  assert.match(panel.children.at(-2).textContent, /已配置绝对定位鼠标/);
+  assert.deepEqual(labels(), ['查询状态']);
+  await click('查询状态');
+  await click('接入 Google 受控网络');
+  assert.match(panel.children.at(-2).textContent, /未能确认/);
+  await click('查询状态');
+  networkMode = 'google-relay';
+  await click('接入 Google 受控网络');
+  assert.deepEqual(calls.at(-1), { serviceRef: ref, action: 'network_attach', expectedUid: uid });
+  assert.match(panel.children.at(-2).textContent, /已配置 Google 专用代理网络/);
+  assert.deepEqual(labels(), ['查询状态']);
+  await click('查询状态');
   phase = 'Starting';
   await click('启动桌面');
   assert.deepEqual(calls.at(-1), { serviceRef: ref, action: 'start', expectedUid: uid });

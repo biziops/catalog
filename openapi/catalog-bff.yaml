@@ -145,7 +145,11 @@ paths:
       description: |
         Create a halted VM. Read status before changing power state or deleting a stopped VM.
         Pass the observed UID for mutations. Deletion retains profile data. Poll status for
-        completion. A running guest does not prove browser or sign-in readiness.
+        completion. Only re8ch/merchant/desktop-a may use network_attach or network_detach.
+        Both actions require a stopped VM and leave it stopped with one virtual USB tablet.
+        Use network_detach for the offline pointer upgrade. The returned networkMode
+        confirms the persisted template. Test network access separately after startup.
+        A running guest does not prove browser or sign-in readiness.
       x-frontend: {called: true}
       requestBody:
         required: true
@@ -157,12 +161,19 @@ paths:
               required: [serviceRef, action]
               properties:
                 serviceRef: {type: string, maxLength: 128, pattern: '^re8ch/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*$'}
-                action: {type: string, enum: [create, status, start, stop, delete]}
+                action: {type: string, enum: [create, status, start, stop, delete, network_attach, network_detach]}
                 expectedUid: {type: string, format: uuid}
               oneOf:
                 - properties: {action: {enum: [create, status]}}
                   not: {required: [expectedUid]}
                 - properties: {action: {enum: [start, stop, delete]}}
+                  required: [expectedUid]
+                - properties:
+                    action: {enum: [network_attach, network_detach]}
+                    serviceRef: {const: re8ch/merchant/desktop-a}
+                    expectedUid:
+                      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                      not: {const: '00000000-0000-0000-0000-000000000000'}
                   required: [expectedUid]
       responses:
         '200':
@@ -1051,6 +1062,7 @@ components:
         uid: {type: string, description: Empty only when absent.}
         phase: {type: string, enum: [Provisioning, Stopped, Starting, Running, Stopping, Deleting, Absent, Error]}
         ready: {type: boolean}
+        networkMode: {type: string, enum: [offline, google-relay]}
     BuildInputs:
       allOf:
         - $ref: '#/components/schemas/WorkloadInputs'
