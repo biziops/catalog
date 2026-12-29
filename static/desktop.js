@@ -15,6 +15,8 @@ function desktopControls(service, access, node) {
     if (action === 'delete' && !window.confirm(`确认删除 ${serviceRef} 的已关机虚拟机？独立磁盘和浏览器资料将保留。`)) return;
     if (action === 'network_detach' &&
         !window.confirm(`为 ${serviceRef} 配置绝对定位鼠标并断开虚拟机网络？桌面将保持关机，磁盘和浏览器资料将保留。`)) return;
+    if (action === 'network_attach' &&
+        !window.confirm(`将 ${serviceRef} 接入 Google 登录专用代理？桌面将保持关机。只有已批准的网络策略生效后才能接入。`)) return;
     busy = true;
     actions.replaceChildren();
     status.textContent = '正在核对虚拟机状态…';
@@ -31,7 +33,11 @@ function desktopControls(service, access, node) {
       if (action === 'network_detach' && (result.phase !== 'Stopped' || result.networkMode !== 'offline')) {
         throw Error('unconfirmed pointer upgrade');
       }
-      status.textContent = action === 'network_detach' ? '已配置绝对定位鼠标，桌面已断网并保持关机。请重新查询后启动。' :
+      if (action === 'network_attach' && (result.phase !== 'Stopped' || result.networkMode !== 'google-relay')) {
+        throw Error('unconfirmed relay attachment');
+      }
+      status.textContent = action === 'network_attach' ? '已配置 Google 专用代理网络。桌面仍处于关机状态，启动后请验证连接。' :
+        action === 'network_detach' ? '已配置绝对定位鼠标，桌面已断网并保持关机。请重新查询后启动。' :
         labels[result.phase] + (action === 'status' ? '' : '。请重新查询以确认结果。');
       actions.append(refresh());
       if (action !== 'status') return;
@@ -42,7 +48,8 @@ function desktopControls(service, access, node) {
         case 'Stopped':
           actions.append(control('启动桌面', 'start', result.uid));
           if (serviceRef === 're8ch/merchant/desktop-a') {
-            actions.append(control('离线升级鼠标定位', 'network_detach', result.uid));
+            actions.append(control('离线升级鼠标定位', 'network_detach', result.uid),
+              control('接入 Google 受控网络', 'network_attach', result.uid));
           }
           actions.append(control('删除虚拟机', 'delete', result.uid));
           break;
