@@ -29,6 +29,7 @@ async function ledgerRpc(name, body = {}, signal) {
 // The Catalog BFF operations the pages call, by operationId in openapi/catalog-bff.yaml
 // (paths relative to /catalog/v1). TestFrontendOperationTable keeps this table equal to the contract.
 const CATALOG_API = {
+  codexOwnerWorkload: ['POST', '/workloads/codex-owner'],
   desktopWorkload: ['POST', '/workloads/desktop'],
   getContext: ['GET', '/context'],
   registerService: ['POST', '/services'],

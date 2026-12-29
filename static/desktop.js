@@ -2,6 +2,9 @@
 // always use a fresh status response, never a UID supplied by the URL.
 function desktopControls(service, access, node) {
   const { owner_tenant_ref: owner, service_ref: serviceRef } = service;
+  if (serviceRef === 're8ch/merchant/codex-owner') {
+    return owner === 're8ch' ? privateOwnerControls(serviceRef, access, node) : '';
+  }
   if (!access.desktop(owner, serviceRef)) return '';
   const status = node('p', { role: 'status', class: 'note', text: '查询桌面状态后可以管理虚拟机。' });
   const actions = node('div', { class: 'row' });
@@ -68,6 +71,63 @@ function desktopControls(service, access, node) {
   actions.append(refresh());
   return node('section', { class: 'card', 'aria-label': 'Linux 桌面' },
     node('h3', { text: 'Linux 桌面' }), status, actions);
+}
+
+function privateOwnerControls(serviceRef, access, node) {
+  const allowed = () => access.active === 're8ch' && access.role('re8ch') === 'admin' &&
+    access.can('workload', 're8ch', serviceRef);
+  if (!allowed()) return '';
+  const status = node('p', { role: 'status', class: 'note', text: '仅限已绑定的商家工作台本人操作。' });
+  const actions = node('div', { class: 'row' });
+  const control = (text, action) => node('button', { type: 'button', text, on: { click: () => run(action) } });
+  const refresh = () => control('查询状态', 'status');
+  let busy = false, next = 'status', image = '';
+  async function run(action) {
+    if (busy || !allowed() || (action !== 'status' && next !== action)) return;
+    busy = true;
+    next = 'status';
+    actions.replaceChildren();
+    status.textContent = '正在核实专属工作负载…';
+    try {
+      const result = await catalogApi('codexOwnerWorkload', { body: { serviceRef, action } });
+      if (!allowed() || result.serviceRef !== serviceRef || result.namespace !== 're8ch-merchant-owner' ||
+          result.name !== 'catalog-8730a939f4e5fc173bc9b708' || typeof result.image !== 'string' ||
+          !/^ghcr\.io\/8iops\/merchant-codex@sha256:[a-f0-9]{64}$/.test(result.image) ||
+          (action !== 'status' && result.image !== image)) throw Error('unconfirmed owner');
+      actions.append(refresh());
+      if (action === 'status') {
+        if (typeof result.present !== 'boolean' || typeof result.available !== 'boolean' ||
+            (!result.present && result.available)) throw Error('invalid status');
+        image = result.image;
+        if (!result.present) {
+          status.textContent = '尚未创建。先预览专属桌面和临时登录浏览器的配置。';
+          next = 'preview';
+          actions.append(control('预览配置', next));
+        } else if (result.available) {
+          status.textContent = '工作负载已就绪。请在商家工作台完成本人授权。';
+          actions.append(node('a', { href: 'https://re8ch-merchant-portal.apps.re8ch.com/', text: '打开商家工作台' }));
+        } else {
+          status.textContent = '工作负载已创建，尚未就绪。请稍后查询。';
+        }
+      } else if (action === 'preview' && result.applied === false) {
+        status.textContent = '预览通过。将在 re8ch-merchant-owner 创建独立工作负载。镜像 ' + image;
+        next = 'create';
+        actions.append(control('创建专属工作负载', next));
+      } else if (action === 'create' && result.applied === true) {
+        status.textContent = '创建请求已受理。请查询状态确认是否就绪。';
+      } else throw Error('unconfirmed result');
+    } catch (error) {
+      status.textContent = error?.status === 403 ? '请使用已绑定的 re8ch 管理员账号。' :
+        error?.status === 409 ? '专用环境尚未就绪或配置已变化，请重新查询。' :
+        '暂时无法确认结果，请先查询状态，避免重复提交。';
+      actions.replaceChildren(refresh());
+    } finally {
+      busy = false;
+    }
+  }
+  actions.append(refresh());
+  return node('section', { class: 'card', 'aria-label': 'Codex 专属工作负载' },
+    node('h3', { text: 'Codex 专属工作负载' }), status, actions);
 }
 
 if (typeof module !== 'undefined') module.exports = desktopControls;
