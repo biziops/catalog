@@ -146,7 +146,8 @@ paths:
         Create a halted VM. Read status before changing power state or deleting a stopped VM.
         Pass the observed UID for mutations. Deletion retains profile data. Poll status for
         completion. Only re8ch/merchant/desktop-a may use network_attach or network_detach.
-        Both actions require a stopped VM and leave it stopped. The returned networkMode
+        Both actions require a stopped VM and leave it stopped with one virtual USB tablet.
+        Use network_detach for the offline pointer upgrade. The returned networkMode
         confirms the persisted template. Test network access separately after startup.
         A running guest does not prove browser or sign-in readiness.
       x-frontend: {called: true}
