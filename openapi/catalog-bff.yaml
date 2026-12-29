@@ -137,6 +137,31 @@ paths:
         '200': {description: Existing instance. Check ready and phase before use.}
         '202': {description: Request submitted. Repeat with the same service and size to check readiness.}
         default: {description: Request rejected or database provider unavailable}
+  /catalog/v1/workloads/codex-owner:
+    post:
+      operationId: codexOwnerWorkload
+      tags: [publishing]
+      summary: Preview, create or inspect the private re8ch owner workload
+      description: Disabled until the operator pins the owner and verified image after approving dedicated storage, namespace isolation and Portal-only network policy. Availability does not prove login or tool access.
+      x-frontend: {called: false, reason: Private authenticated owner API.}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [serviceRef, action]
+              properties:
+                serviceRef: {type: string, const: re8ch/merchant/codex-owner}
+                action: {type: string, enum: [preview, create, status]}
+      responses:
+        '200':
+          description: Preview or observed deployment status
+        '202':
+          description: Creation accepted
+        default:
+          description: Invalid request, missing authorization or unconfirmed runtime
   /catalog/v1/workloads/desktop:
     post:
       operationId: desktopWorkload

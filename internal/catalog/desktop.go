@@ -50,7 +50,7 @@ func (s *Server) desktop(w http.ResponseWriter, r *http.Request) {
 	}
 	owner := ctx.ActiveTenantRef
 	parts := strings.Split(ref, "/")
-	if owner != "re8ch" || len(parts) != 3 || parts[0] != owner || !projectSegment.MatchString(parts[1]) || !projectSegment.MatchString(parts[2]) {
+	if ref == ownerService || owner != "re8ch" || len(parts) != 3 || parts[0] != owner || !projectSegment.MatchString(parts[1]) || !projectSegment.MatchString(parts[2]) {
 		reply(w, fail(403, "desktop unavailable for this service owner"))
 		return
 	}

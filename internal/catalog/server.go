@@ -15,6 +15,7 @@ import (
 )
 
 type Config struct {
+	CodexOwnerSubject, CodexOwnerImage                string
 	IdentityUserURL, IdentityRestURL                  string
 	BillingROURL, BillingRWURL                        string
 	BillingROToken, BillingRWToken                    string
@@ -56,6 +57,7 @@ func ConfigFromEnv() Config {
 		BillingJWTSecret: os.Getenv("BILLING_JWT_SECRET"),
 		BifurcateURL:     os.Getenv("BIFURCATE_URL"), ConnecToolURL: os.Getenv("CONNECTOOL_URL"), AmongClustersURL: os.Getenv("AMONG_CLUSTERS_URL"),
 		BifurcateTenantContextSecret: os.Getenv("BIFURCATE_TENANT_CONTEXT_SECRET"), BifurcateWriteToken: os.Getenv("BIFURCATE_WRITE_TOKEN"),
+		CodexOwnerSubject: os.Getenv("CATALOG_CODEX_OWNER_SUBJECT"), CodexOwnerImage: os.Getenv("CATALOG_CODEX_OWNER_IMAGE"),
 		QuoteFinishToken: os.Getenv("BILLING_USAGE_TOKEN"),
 		AllowedOrigins:   splitOrigins(env("CATALOG_ORIGINS", "https://catalog.re8ch.com,https://auth.re8ch.com")),
 	}
