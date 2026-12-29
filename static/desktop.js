@@ -13,6 +13,8 @@ function desktopControls(service, access, node) {
   async function run(action, uid) {
     if (busy || !access.desktop(owner, serviceRef)) return;
     if (action === 'delete' && !window.confirm(`确认删除 ${serviceRef} 的已关机虚拟机？独立磁盘和浏览器资料将保留。`)) return;
+    if (action === 'network_detach' &&
+        !window.confirm(`为 ${serviceRef} 配置绝对定位鼠标并断开虚拟机网络？桌面将保持关机，磁盘和浏览器资料将保留。`)) return;
     busy = true;
     actions.replaceChildren();
     status.textContent = '正在核对虚拟机状态…';
@@ -26,7 +28,11 @@ function desktopControls(service, access, node) {
             !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(result.uid))) {
         throw Error('unexpected desktop state');
       }
-      status.textContent = labels[result.phase] + (action === 'status' ? '' : '。请重新查询以确认结果。');
+      if (action === 'network_detach' && (result.phase !== 'Stopped' || result.networkMode !== 'offline')) {
+        throw Error('unconfirmed pointer upgrade');
+      }
+      status.textContent = action === 'network_detach' ? '已配置绝对定位鼠标，桌面已断网并保持关机。请重新查询后启动。' :
+        labels[result.phase] + (action === 'status' ? '' : '。请重新查询以确认结果。');
       actions.append(refresh());
       if (action !== 'status') return;
       switch (result.phase) {
@@ -34,7 +40,11 @@ function desktopControls(service, access, node) {
           actions.append(control('创建桌面', 'create'));
           break;
         case 'Stopped':
-          actions.append(control('启动桌面', 'start', result.uid), control('删除虚拟机', 'delete', result.uid));
+          actions.append(control('启动桌面', 'start', result.uid));
+          if (serviceRef === 're8ch/merchant/desktop-a') {
+            actions.append(control('离线升级鼠标定位', 'network_detach', result.uid));
+          }
+          actions.append(control('删除虚拟机', 'delete', result.uid));
           break;
         case 'Running':
         case 'Error':
