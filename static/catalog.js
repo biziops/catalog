@@ -12,7 +12,7 @@
   const orgPick = $id('org-pick'), orgCurrent = $id('org-current'), search = $id('hero-search');
   const RPC = 'https://db-rw.re8ch.com/identity/rest/v1/rpc';
   const HUB = 'https://auth.re8ch.com/';
-  const PAGE = 6;
+  const PAGE = 15;
   const selected=()=>window.catalogLegacy?.org;
   const directoryOwner = () => selected() === 'admin' ? 'all' : selected() || 'all';
   const browsing=()=>book&&selected()!==book.context.activeTenantRef;
@@ -58,7 +58,7 @@
     return box;
   };
   let subs = null, orders = null, listFailure = '';
-  let filter = { owner: 'all', kind: 'all', query: '', page: 0 };
+  let filter = { owner: 'all', kind: 'all', status: 'all', query: '', page: 0, sort: 'name', desc: false };
 
   const route = () => {
     const h = decodeURIComponent(location.hash.slice(1));
@@ -136,9 +136,9 @@
   };
 
   // Services after the organization filter and search, before the kind filter.
-  const visible = () => {
+  const visible = (owner = filter.owner) => {
     const q = filter.query.trim().toLowerCase();
-    return (services || []).filter((s) => (filter.owner === 'all' || s.owner_tenant_ref === filter.owner)
+    return (services || []).filter((s) => (owner === 'all' || s.owner_tenant_ref === owner)
       && (!q || [s.name, s.service_ref, s.endpoint_ref, s.description, ...(s.price?.components || []).map((c) => c.meter_code), ...(s.interfaces || []).map((o) => o.method + ' ' + o.path + ' ' + (o.summary || ''))].join(' ').toLowerCase().includes(q)));
   };
 
@@ -287,17 +287,42 @@
   const gate = (title, text, retry) => node('section', { class: 'card gate' }, node('h2', { text: title }), node('p', { text }),
     retry ? node('div', { class: 'row' }, node('button', { type: 'button', on: { click: retry } }, '重试')) : null);
 
+  const collate = (x, y) => String(x).localeCompare(String(y), 'zh-CN', { numeric: true });
+  const COLUMNS = [
+    { key: 'name', label: '服务', by: (s) => s.name || s.service_ref },
+    { key: 'owner', label: '签发组织', by: (s) => orgName(s.owner_tenant_ref) },
+    { key: 'endpoint', label: '接口', by: (s) => endpointKind(s.endpoint_ref) + ' ' + (s.interfaces?.length || 0) },
+    { key: 'pricing', label: '计价', by: (s) => modes[s.pricing_mode] || s.pricing_mode || '' },
+    { key: 'status', label: '状态', by: (s) => status(s)[1] },
+  ];
+  // Redraw from the first page and give focus back to the control that was used.
+  function apply(change) {
+    const keep = document.activeElement?.dataset?.keep;
+    Object.assign(filter, change, { page: 0 });
+    renderServices();
+    if (keep) [...document.querySelectorAll('[data-keep]')].find((e) => e.dataset.keep === keep)?.focus({ preventScroll: true });
+  }
+
   function renderServices() {
     if (!token()) return signedOut();
     if (failure) return put(gate('暂时读不到', failure, load));
     if (!services) return put(node('div', { class: 'card empty', text: '正在读取服务目录…' }));
-    const rows = visible().filter((s) => filter.kind === 'all' || s.service_kind === filter.kind);
+    const base = visible(), is = (key, value) => filter[key] === 'all' || filter[key] === value;
+    const statusOf = (s) => status(s)[1];
+    const rows = base.filter((s) => is('kind', s.service_kind) && is('status', statusOf(s)));
+    const order = COLUMNS.find((c) => c.key === filter.sort) || COLUMNS[0], sign = filter.desc ? -1 : 1;
+    rows.sort((x, y) => sign * collate(order.by(x), order.by(y)) || collate(x.service_ref, y.service_ref));
     const pagesCount = Math.max(1, Math.ceil(rows.length / PAGE));
     filter.page = Math.min(filter.page, pagesCount - 1);
     const shown = rows.slice(filter.page * PAGE, filter.page * PAGE + PAGE);
     const owned = new Set((browsing()?[]:subs || []).filter((x) => x.status === 'active').map((x) => x.serviceRef));
     const table = node('table', { class: 'directory' },
-      node('thead', {}, node('tr', {}, ['服务', '签发组织', '接口', '计价', '状态'].map((h) => node('th', { scope: 'col', text: h })))),
+      node('thead', {}, node('tr', {}, COLUMNS.map((c) => {
+        const on = c.key === order.key;
+        return node('th', { scope: 'col', 'aria-sort': on ? (filter.desc ? 'descending' : 'ascending') : 'none' },
+          node('button', { type: 'button', class: 'sort' + (on ? ' on' : ''), 'data-keep': 'sort-' + c.key, on: { click: () => apply({ sort: c.key, desc: on && !filter.desc }) } },
+            c.label, node('span', { 'aria-hidden': 'true', text: on ? (filter.desc ? '↓' : '↑') : '↕' })));
+      }))),
       node('tbody', {}, shown.map((s) => {
         const [tone, label] = status(s), comps = s.price?.components || [], kind = endpointKind(s.endpoint_ref);
         const open = () => { location.hash = 'services/' + encodeURIComponent(s.service_ref); };
@@ -314,16 +339,26 @@
       node('span', { text: rows.length ? `第 ${filter.page + 1} / ${pagesCount} 页 · 共 ${rows.length} 个` : '' }),
       node('button', { type: 'button', disabled: filter.page === 0, on: { click: () => { filter.page--; renderServices(); } } }, '上一页'),
       node('button', { type: 'button', disabled: filter.page >= pagesCount - 1, on: { click: () => { filter.page++; renderServices(); } } }, '下一页'));
-    const present = [...new Set(services.map((s) => s.service_kind))];
-    const kindPick = present.length > 1 ? node('label', { class: 'org-pick' }, node('span', { text: '类型' }),
-      node('select', { on: { change: (e) => { filter.kind = e.target.value; filter.page = 0; renderServices(); } } },
-        [['all', '全部'], ...present.map((k) => [k, kinds[k] || k])].map(([v, t]) => {
-          const n = v === 'all' ? visible().length : visible().filter((s) => s.service_kind === v).length;
-          const o = node('option', { value: v, text: `${t}（${n}）` }); o.selected = filter.kind === v; return o;
-        }))) : null;
+    // Each group counts what choosing it would show, given the other groups.
+    const group = (key, label, choices) => choices.length < 2 ? null : node('div', { class: 'facet', role: 'group', 'aria-label': label }, node('span', { text: label }),
+      choices.map(([value, text, count]) => node('button', { type: 'button', 'aria-pressed': String(filter[key] === value), 'data-keep': key + '-' + value,
+        on: { click: () => apply({ [key]: value }) } }, text, node('i', { text: String(count) }))));
+    const counted = (key, valueOf, others, name) => {
+      const pool = base.filter(others), values = [...new Set(services.map(valueOf))];
+      return values.length < 2 && filter[key] === 'all' ? [] : [['all', '全部', pool.length], ...values.map((v) => [v, name(v), pool.filter((s) => valueOf(s) === v).length])];
+    };
+    const own = selected(), inScope = (owner) => visible(owner).filter((s) => is('kind', s.service_kind) && is('status', statusOf(s))).length;
+    const facets = [
+      group('owner', '范围', own ? [['all', '全部可见', inScope('all')], [own, '本组织', inScope(own)]] : []),
+      group('kind', '类型', counted('kind', (s) => s.service_kind, (s) => is('status', statusOf(s)), (k) => kinds[k] || k)),
+      group('status', '状态', counted('status', statusOf, (s) => is('kind', s.service_kind), (v) => v)),
+    ].filter(Boolean);
+    const sortPick = node('label', { class: 'org-pick sort-pick' }, node('span', { text: '排序' }),
+      node('select', { 'data-keep': 'sort-pick', on: { change: (e) => apply({ sort: e.target.value, desc: false }) } },
+        COLUMNS.map((c) => { const o = node('option', { value: c.key, text: c.label }); o.selected = c.key === order.key; return o; })));
     put(
-      node('div', { class: 'toolbar' }, node('button',{type:'button',on:{click:()=>{filter.owner=filter.owner==='all'?selected()||'all':'all';filter.page=0;renderServices();}}},filter.owner==='all'?'仅本组织':'浏览全部可见服务'), kindPick, node('span', { class: 'grow' }), node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
-      rows.length ? node('div', { class: 'card table-card' }, table) : node('div', { class: 'card empty', text: services.length ? (filter.owner !== 'all' && !filter.query && filter.kind === 'all' ? '当前组织没有可见的自有服务。点击上方「浏览全部可见服务」查看其他组织的服务。' : '没有符合条件的服务。') : '你的组织目前看不到任何已登记的服务。' }),
+      node('div', { class: 'toolbar directory-tools' }, node('div', { class: 'facets' }, facets), sortPick, node('button', { type: 'button', on: { click: load } }, '↻ 刷新')),
+      rows.length ? node('div', { class: 'card table-card' }, table) : node('div', { class: 'card empty', text: services.length ? (filter.owner !== 'all' && !filter.query && filter.kind === 'all' && filter.status === 'all' ? '当前组织没有可见的自有服务。点击上方「全部可见」查看其他组织的服务。' : '没有符合条件的服务。') : '你的组织目前看不到任何已登记的服务。' }),
       rows.length > PAGE ? pager : null,
       node('p', { class: 'note', text: '服务由签发组织在 Catalog 登记；价格以人民币发布、以 Credits 结算。点一行查看端点、计量接口，并在详情里开通。' }));
   }
@@ -590,7 +625,7 @@
     e.preventDefault(); search.focus(); search.select();
   });
   window.addEventListener('catalog-scope',()=>{
-    filter.owner=directoryOwner();filter.query='';filter.kind='all';filter.page=0;
+    filter.owner=directoryOwner();filter.query='';filter.kind='all';filter.status='all';filter.page=0;
     if(route().ref||route().order)location.hash='services';
     else render();
   });
