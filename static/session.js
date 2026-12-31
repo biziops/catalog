@@ -24,9 +24,8 @@
     }
   } catch { /* Ignore invalid navigator metadata. */ }
   const root = document.documentElement;
-  // The navigator retries silent sign-on as soon as one attempt fails, so a failing token
-  // exchange bounces the tab between here and User Hub without end (#185). One return without a
-  // session is enough: for a while this tab signs in only when the person asks.
+  // The navigator stays on the page for ten minutes after a silent sign-on without a session
+  // (biziops/brand-assets#114). Remember that here too, so the page can say why nobody is signed in.
   const TRIED = 're8ch.catalog.silent-tried', PAUSE = 10 * 60 * 1000;
   let silentFailed = false;
   const tried = () => { try { return Date.now() - Number(sessionStorage.getItem(TRIED) || 0) < PAUSE; } catch { return false; } };
@@ -35,21 +34,12 @@
     const pending = JSON.parse(sessionStorage.getItem('re8ch.sso.pending') || 'null');
     const returning = !!pending?.state && pending.state === params.get('state') && (params.has('code') || params.has('error'));
     if (returning) sessionStorage.setItem(TRIED, String(Date.now()));
-    if (returning || tried()) {
-      // `sign-on="popup"` is the navigator's own switch for "never leave the page". The element is
-      // parsed after this script and upgraded after parsing, so set it as soon as it appears.
-      const watch = new MutationObserver(() => {
-        const nav = document.querySelector('re8ch-navigator');
-        if (nav) { nav.setAttribute('sign-on', 'popup'); watch.disconnect(); }
-      });
-      watch.observe(root, { childList: true, subtree: true });
-    }
     if (returning) {
       // The navigator drops code/state from the address once its exchange has ended either way.
       const timer = setInterval(() => {
         if (new URLSearchParams(location.search).has('state')) return;
         clearInterval(timer);
-        // A session won this way is stored without the window event, so pick it up here.
+        // The navigator stores the session before it announces it.
         const session = shared();
         if (session) adopt(session);
         if (sessionStorage.getItem(KEY)) return;
