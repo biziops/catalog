@@ -74,7 +74,8 @@ def main() -> None:
     # Upload index.html last so it never references an asset not yet published.
     for key in sorted(contents, key=lambda name: name == "index.html"):
         content = contents[key]
-        cache_control = "public, max-age=60, s-maxage=300" if key == "index.html" else "public, max-age=3600, s-maxage=86400"
+        # Every release changes the versions index.html names, so browsers must ask each time.
+        cache_control = "no-cache" if key == "index.html" else "public, max-age=3600, s-maxage=86400"
         client.put_object(Bucket=bucket, Key=key, Body=content, ContentType=mimetypes.guess_type(key)[0] or "application/octet-stream", CacheControl=cache_control)
         if client.get_object(Bucket=bucket, Key=key)["Body"].get_raw_stream().read() != content:
             raise RuntimeError(f"upload verification failed: {key}")

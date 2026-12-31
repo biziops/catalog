@@ -8,7 +8,7 @@ const file = (r, f) => fs.existsSync(f) && fs.statSync(f).isFile()
 const context = { userId: 'u-demo', activeTenantRef: 'demo-org', memberships: [{ tenantRef: 'demo-org', displayName: '示例组织', status: 'active', role: 'owner' }] };
 // 18 synthetic services: 6 own, 5 software, 3 paused.
 const items = Array.from({ length: 18 }, (_, i) => ({
-  owner_tenant_ref: i < 6 ? 'demo-org' : 'provider', service_ref: `platform/${['compute', 'storage', 'model'][i % 3]}.demo-${i + 1}.v1`, name: `示例服务 ${i + 1}`,
+  owner_tenant_ref: i < 6 ? 'demo-org' : i === 6 ? 'personal-00000000-0000-4000-8000-000000000000-workspace' : 'provider', service_ref: `platform/${['compute', 'storage', 'model'][i % 3]}.demo-${i + 1}.v1`, name: `示例服务 ${i + 1}`,
   service_kind: i % 4 === 1 ? 'software' : 'platform', lifecycle: i % 7 === 3 ? 'paused' : 'published', provider_healthy: i % 2 === 0, endpoint_ref: i % 3 ? 'https://example.test/v1' : 'finops:demo',
   pricing_mode: i % 2 ? 'fixed' : 'metered', price: { version: 1, components: i % 2 ? [] : [{ meter_code: 'cpu' }] }, interfaces: Array.from({ length: i % 5 }, (_, n) => ({ method: 'GET', path: '/v1/' + n })) }));
 const answers = { catalog_services: { items }, billing_wallets: { context, asOf: '2026-12-31T00:00:00Z', wallets: [], journal: [], services: [], periods: [] } };
@@ -56,6 +56,8 @@ const answers = { catalog_services: { items }, billing_wallets: { context, asOf:
     const p = await open(w, scheme); await p.locator('[data-keep=owner-all]').click(); await p.waitForTimeout(400);
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, name + ' overflows');
     if (w < 500) { await p.locator('.sort-pick select').selectOption('status'); assert(await p.locator('.sort-pick').isVisible()); }
+    const tall = await p.locator('table.directory .chip').evaluateAll((all) => all.filter((c) => c.offsetHeight > 30).length);
+    assert.equal(tall, 0, name + ' endpoint labels wrap');
     await p.screenshot({ path: path.join(out, `directory-${name}.png`) }); await p.close();
   }
   await browser.close(); console.log('ok');
