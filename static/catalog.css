@@ -354,6 +354,12 @@ table.directory.api tbody tr{cursor:default}
 .sort span{opacity:.45}.sort.on span{opacity:1}
 #screen table.directory :is(th,td){padding-top:8px;padding-bottom:8px}
 .directory-tools .sort-pick{display:none}
+/* A long organization name wraps inside its own column instead of squeezing the short ones. */
+table.directory .chip{white-space:nowrap}
+@media(min-width:641px){
+  #screen table.directory td:nth-child(2){max-width:200px;overflow-wrap:anywhere}
+  #screen table.directory td:nth-child(n+3) small{white-space:nowrap}
+}
 @media(max-width:640px){
   #screen table.directory td{padding:0}
   .facets{flex:1 1 100%}
