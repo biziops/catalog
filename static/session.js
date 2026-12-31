@@ -24,6 +24,40 @@
     }
   } catch { /* Ignore invalid navigator metadata. */ }
   const root = document.documentElement;
+  // The navigator retries silent sign-on as soon as one attempt fails, so a failing token
+  // exchange bounces the tab between here and User Hub without end (#185). One return without a
+  // session is enough: for a while this tab signs in only when the person asks.
+  const TRIED = 're8ch.catalog.silent-tried', PAUSE = 10 * 60 * 1000;
+  let silentFailed = false;
+  const tried = () => { try { return Date.now() - Number(sessionStorage.getItem(TRIED) || 0) < PAUSE; } catch { return false; } };
+  try {
+    const params = new URLSearchParams(location.search);
+    const pending = JSON.parse(sessionStorage.getItem('re8ch.sso.pending') || 'null');
+    const returning = !!pending?.state && pending.state === params.get('state') && (params.has('code') || params.has('error'));
+    if (returning) sessionStorage.setItem(TRIED, String(Date.now()));
+    if (returning || tried()) {
+      // `sign-on="popup"` is the navigator's own switch for "never leave the page". The element is
+      // parsed after this script and upgraded after parsing, so set it as soon as it appears.
+      const watch = new MutationObserver(() => {
+        const nav = document.querySelector('re8ch-navigator');
+        if (nav) { nav.setAttribute('sign-on', 'popup'); watch.disconnect(); }
+      });
+      watch.observe(root, { childList: true, subtree: true });
+    }
+    if (returning) {
+      // The navigator drops code/state from the address once its exchange has ended either way.
+      const timer = setInterval(() => {
+        if (new URLSearchParams(location.search).has('state')) return;
+        clearInterval(timer);
+        // A session won this way is stored without the window event, so pick it up here.
+        const session = shared();
+        if (session) adopt(session);
+        if (sessionStorage.getItem(KEY)) return;
+        silentFailed = true;
+        window.dispatchEvent(new CustomEvent('catalog-sign-in-failed'));
+      }, 300);
+    } else silentFailed = tried();
+  } catch { /* Storage blocked: the navigator does not start silent sign-on either. */ }
   try {
     const pref = localStorage.getItem('re8ch-product-theme') || 'auto';
     const dark = pref === 'dark' || (pref !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -40,7 +74,8 @@
 
   function adopt(session) {
     const before = sessionStorage.getItem(KEY) || '';
-    if (live(session)) sessionStorage.setItem(KEY, session.access_token); else sessionStorage.removeItem(KEY);
+    if (live(session)) { sessionStorage.setItem(KEY, session.access_token); sessionStorage.removeItem(TRIED); silentFailed = false; }
+    else sessionStorage.removeItem(KEY);
     if ((sessionStorage.getItem(KEY) || '') !== before) announce();
   }
 
@@ -55,6 +90,8 @@
   }
 
   window.catalogSession = {
+    // True when signing in automatically was tried in this tab and gave no session.
+    silentFailed: () => silentFailed,
     // Called after Catalog's own PKCE exchange: tell the navigator, which stores and broadcasts it.
     publish(response) {
       const session = fromToken(response);

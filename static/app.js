@@ -90,10 +90,13 @@ async function finishLogin() {
   history.replaceState(null, '', url.pathname + url.search + url.hash);
   if (!pending.verifier) throw Error('登录状态校验失败，请重新登录。');
   // contract: user-hub-auth POST /oauth/token
-  const response = await fetch(AUTH + '/oauth/token?grant_type=authorization_code', {
+  const exchange = () => fetch(AUTH + '/oauth/token?grant_type=authorization_code', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', code_verifier: pending.verifier }),
   });
+  // A request that never got an answer is safe to send once more: the code works only once.
+  const response = await exchange().catch(() => new Promise(done => setTimeout(done, 800)).then(exchange))
+    .catch(() => { throw Error('认证服务没有正常响应，登录没有完成。请稍后重试。'); });
   const session = await response.json().catch(() => ({}));
   if (!response.ok || !session.access_token) throw Error(session.error_description || 'User Hub 登录失败');
   if (!session.access_token) throw Error('没有取得有效登录会话');

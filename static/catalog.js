@@ -52,6 +52,11 @@
     box.innerHTML = `<svg viewBox="0 0 24 24">${GLYPHS[family(ref)]}</svg>`;
     return box;
   };
+  const tourIcon = (name) => {
+    const box = node('span', { class: 'svc-icon', 'aria-hidden': 'true' });
+    box.innerHTML = `<svg viewBox="0 0 24 24">${GLYPHS[name]}</svg>`;
+    return box;
+  };
   let subs = null, orders = null, listFailure = '';
   let filter = { owner: 'all', kind: 'all', query: '', page: 0 };
 
@@ -251,16 +256,33 @@
     if (r.ref && services) openDetail(r.ref); else if (sheet.open) sheet.close();
   }
 
+  // Why the last sign-in gave no session; shown on the sign-in card until one succeeds.
+  let signInError = '';
+  const signInFailed = (message) => { signInError = message; if (mine() && !token()) render(); };
+  const signIn = () => { signInError = ''; return startLogin().catch(() => signInFailed('无法打开 User Hub 登录，请重试。')); };
+  // What each page holds, for people who have not signed in yet.
+  const TOUR = [
+    ['service', '服务目录', '组织登记的服务、交付端点、接口操作和价格。'],
+    ['ledger', '开通与账本', '先看报价再开通；订阅、订单和扣款逐笔可查。'],
+    ['compute', '用量与配额', '按当前组织查看计量记录，设置配额。'],
+    ['network', '发布管理', '登记服务、定价、声明接口，然后上架。'],
+  ];
+
   function signedOut(page = 'services') {
     const what = { services: ['登录后查看组织服务', '服务目录只显示你的组织有权看到的服务。'], usage: ['登录后查看用量与配额', '用量和配额按你在 User Hub 选择的当前组织显示。'],
       publish: ['登录后管理发布', '签发组织的 admin 和获得项目授权的成员可以登记、定价和发布服务。'] }[page];
-    put(node('section', { class: 'card gate' },
+    const problem = signInError || (window.catalogSession?.silentFailed() ? '自动登录没有成功。可能是认证服务暂时没有正常响应，请手动登录。' : '');
+    put(node('div', { class: 'welcome-grid' }, node('section', { class: 'card gate' },
       node('h2', { text: what[0] }),
+      problem ? node('p', { class: 'open-msg warn', role: 'alert', text: problem }) : null,
       node('p', { text: what[1] + '登录通过 User Hub 完成，Catalog 不保存你的密码。' }),
       node('div', { class: 'row' },
-        node('button', { class: 'primary', type: 'button', on: { click: () => startLogin().catch(() => {}) } }, '通过 User Hub 登录 ↗'),
+        node('button', { class: 'primary', type: 'button', on: { click: signIn } }, '通过 User Hub 登录 ↗'),
         node('a', { class: 'ghost', href: '#api' }, '先看调用接口')),
-      node('p', { class: 'muted', text: '已在 auth.re8ch.com 登录？点右上角 User Hub 按钮，会话会自动带回这里。' })));
+      node('p', { class: 'muted', text: '已在 auth.re8ch.com 登录？点右上角 User Hub 按钮，会话会自动带回这里。' })),
+      node('section', { class: 'tour', 'aria-label': '登录后可以做什么' },
+        TOUR.map(([icon, title, text]) => node('div', { class: 'tour-item' }, tourIcon(icon), node('div', {}, node('h3', { text: title }), node('p', { text })))),
+        node('p', { class: 'muted' }, '给程序和 Agent：', node('a', { class: 'ui-link', href: '/openapi.json' }, 'OpenAPI'), ' · ', node('a', { class: 'ui-link', href: '/llms.txt' }, 'llms.txt')))));
   }
   const gate = (title, text, retry) => node('section', { class: 'card gate' }, node('h2', { text: title }), node('p', { text }),
     retry ? node('div', { class: 'row' }, node('button', { type: 'button', on: { click: retry } }, '重试')) : null);
@@ -580,7 +602,8 @@
     if(first||org!==book?.context?.activeTenantRef)filter.owner=directoryOwner();
     if (first || org !== book?.context?.activeTenantRef || ['overview','flow'].includes(route().page)) { if (!first && org!==book?.context?.activeTenantRef) loadLists(); render(); } else hero();
   });
-  window.addEventListener('catalog-session-change', () => { book = null; services = subs = orders = null; load(); });
+  window.addEventListener('catalog-sign-in-failed', () => { if (mine() && !token()) render(); });
+  window.addEventListener('catalog-session-change', () => { if (token()) signInError = ''; book = null; services = subs = orders = null; load(); });
   window.addEventListener('re8ch-theme-change', () => hero());
   // books.js finishes any OAuth return first; wait for it before the first read.
   // User Hub links here with ?signin=hub: the person is signed in there and has consented, so
@@ -588,7 +611,7 @@
   const fromHub = new URLSearchParams(location.search).get('signin') === 'hub';
   if (fromHub) history.replaceState(null, '', location.pathname + location.hash);
   const start = () => (window.catalogReady || Promise.resolve())
-    .then(() => (fromHub && !token() ? startLogin() : load()), load);
+    .then(() => (fromHub && !token() ? signIn() : load()), (error) => { signInError = error?.message || '登录没有完成，请重试。'; return load(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
   hero();
 })();
