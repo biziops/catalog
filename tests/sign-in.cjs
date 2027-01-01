@@ -38,6 +38,7 @@ const jwt = 'x.' + Buffer.from(JSON.stringify({ sub: 'u1', exp: Math.floor(Date.
   if (process.env.COUNT_ONLY) return browser.close();
   assert.equal(t.seen.hub, 1);
   assert.match(await t.page.locator('[role=alert]').innerText(), /自动登录没有成功/);
+  assert.equal(await t.page.getByRole('link', { name: /用自己的身份服务登录/ }).getAttribute('href'), 'https://bifurc.org/app/?lang=zh');
   await t.page.reload(); await t.page.waitForTimeout(1200);
   assert.equal(t.seen.hub, 1, 'a reload does not start again');
   await t.page.getByRole('button', { name: /通过 User Hub 登录/ }).click(); await t.page.waitForTimeout(3000);
