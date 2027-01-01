@@ -12,6 +12,16 @@ For Bifurcate, the BFF signs the verified active organization with
 `BIFURCATE_TENANT_CONTEXT_SECRET`; browser tenant headers are ignored. Mutations additionally use
 the server-only `BIFURCATE_WRITE_TOKEN`.
 
+To use other metering, billing or resource services, set `CATALOG_PROVIDERS`. It replaces the three
+default providers. Any service with the interface described in `internal/catalog/providers.go` works:
+
+```json
+[{"kind": "my_billing", "name": "My billing", "url": "https://billing.example.org", "path": "api/v1/resources",
+  "list": true, "contextSecretEnv": "MY_BILLING_CONTEXT_SECRET", "writeTokenEnv": "MY_BILLING_WRITE_TOKEN"}]
+```
+
+The two `Env` fields name the variables that hold the secrets. Catalog does not start with an invalid entry.
+
 ## API contracts (closed and complete)
 
 The static release generates [openapi.json](https://catalog.re8ch.com/openapi.json)

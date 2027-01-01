@@ -586,7 +586,7 @@
       if (location.hash === '#publish/resources') renderResources();
       return;
     }
-    const providers = { bifurcate: 'Bifurcate 算力', connectool: 'ConnecTool MCP 工具', among_clusters: 'AmongClusters 集群与设备' };
+    const providers = Object.fromEntries((extRes?.providers || []).map(kind => [kind, extRes.providerNames?.[kind] || kind]));
     const items = extRes?.items || [];
     put(
       extError ? gate('暂时读不到外援资源', extError, () => { extError = ''; renderResources(); }) : null,
@@ -594,7 +594,7 @@
         td('资源', node('b', { text: x.name || x.id || x.resourceRef || '资源' }), node('code', { text: x.id || x.resourceRef || '' })),
         td('类型', x.kind || x.providerKind || '—'), td('状态', x.status || x.state || '—')))) : extError ? null : node('div', { class: 'card empty', text: '当前组织还没有登记外援资源。' }),
       node('h3', { text: '登记外援资源' }),
-      isOperator() ? form([
+      !Object.keys(providers).length ? node('p', { class: 'muted', text: '读取到提供方后才能登记。' }) : isOperator() ? form([
         ['providerKind', '提供方', { options: Object.entries(providers) }],
         ['spec', '资源规格（JSON）', { area: true, wide: true, rows: 6, placeholder: '{"name":"worker","kind":"compute"}', hint: '按提供方的规格填写；凭据保留在提供方，Catalog 不保存。' }],
       ], '登记', async (v) => {

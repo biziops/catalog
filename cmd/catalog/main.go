@@ -9,7 +9,11 @@ import (
 
 func main() {
 	static := http.FileServer(http.Dir("static"))
-	server := catalog.New(catalog.ConfigFromEnv(), static)
+	cfg, err := catalog.ConfigFromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	server := catalog.New(cfg, static)
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
 		addr = ":8080"

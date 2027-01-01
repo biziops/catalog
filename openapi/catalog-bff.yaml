@@ -869,7 +869,7 @@ paths:
     get:
       operationId: listResources
       tags: [resources]
-      summary: External resources the active organization holds at Bifurcate
+      summary: External resources the active organization holds at the connected providers
       x-frontend: {called: true}
       responses:
         '200':
@@ -885,6 +885,10 @@ paths:
                   providers:
                     type: array
                     items: {$ref: '#/components/schemas/ProviderKind'}
+                  providerNames:
+                    type: object
+                    description: Display name of each provider
+                    additionalProperties: {type: string}
                   items:
                     type: array
                     items: {type: object}
@@ -1133,7 +1137,10 @@ components:
     ServiceDescription: {type: [string, 'null'], maxLength: 2000}
     EndpointRef: {type: string, minLength: 1, maxLength: 500}
     PricingMode: {type: string, enum: [fixed, metered, fixed_and_metered]}
-    ProviderKind: {type: string, enum: [bifurcate, connectool, among_clusters]}
+    ProviderKind:
+      type: string
+      pattern: '^[a-z][a-z0-9_]{0,39}$'
+      description: One of `providers` from listResources. The default ones are bifurcate, connectool and among_clusters.
     Empty: {type: object, additionalProperties: false, maxProperties: 0}
     Context:
       type: object
