@@ -279,7 +279,8 @@
       node('div', { class: 'row' },
         node('button', { class: 'primary', type: 'button', on: { click: signIn } }, '通过 User Hub 登录 ↗'),
         node('a', { class: 'ghost', href: '#api' }, '先看调用接口')),
-      node('p', { class: 'muted', text: '已在 auth.re8ch.com 登录？点右上角 User Hub 按钮，会话会自动带回这里。' })),
+      node('p', { class: 'muted', text: '已在 auth.re8ch.com 登录？点右上角 User Hub 按钮，会话会自动带回这里。' }),
+      node('p', { class: 'muted' }, '没有 RE8CH 账号？', node('a', { class: 'ui-link', href: 'https://bifurc.org/app/?lang=zh' }, '用自己的身份服务登录 ↗'), '，可在 bifurc.org 查看自己的应用和用量。')),
       node('section', { class: 'tour', 'aria-label': '登录后可以做什么' },
         TOUR.map(([icon, title, text]) => node('div', { class: 'tour-item' }, tourIcon(icon), node('div', {}, node('h3', { text: title }), node('p', { text })))),
         node('p', { class: 'muted' }, '给程序和 Agent：', node('a', { class: 'ui-link', href: '/openapi.json' }, 'OpenAPI'), ' · ', node('a', { class: 'ui-link', href: '/llms.txt' }, 'llms.txt')))));
