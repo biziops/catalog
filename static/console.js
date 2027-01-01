@@ -359,7 +359,7 @@
   const manageable = (s) => s.can_manage || access.any(s.owner_tenant_ref, s.service_ref);
 
   function renderMine() {
-    const { node, put, services, status, lifecycles, modes, when } = K();
+    const { node, put, services, status, modes } = K();
     const all = services();
     if (!all) return put(loadingCard('正在读取服务目录…'));
     const mine = all.filter(manageable);
@@ -466,7 +466,7 @@
   }
 
   function openEditor(ref) {
-    const { node, sheet, closeButton, services, status, lifecycles, modes, reload, yuan, when } = K();
+    const { node, sheet, closeButton, services, status, lifecycles, reload, yuan, when } = K();
     if (sheet.dataset.ref === 'edit:' + ref && sheet.open) return;
     const s = services().find((x) => x.service_ref === ref);
     sheet.dataset.ref = 'edit:' + ref;
