@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -488,48 +489,47 @@ func (s *Server) publishService(w http.ResponseWriter, r *http.Request) {
 	relay(w, status, data, false)
 }
 
-var providerKinds = []string{"bifurcate", "connectool", "among_clusters"}
-
 func (s *Server) resources(w http.ResponseWriter, r *http.Request) {
 	ctx, ok := s.authorize(w, r)
 	if !ok {
 		return
 	}
-	if s.cfg.BifurcateURL == "" {
-		write(w, 200, map[string]any{"tenantRef": ctx.ActiveTenantRef, "providers": providerKinds, "items": []any{}})
-		return
+	kinds, names, items := []string{}, map[string]string{}, []map[string]any{}
+	for _, p := range s.cfg.providers() {
+		kinds, names[p.Kind] = append(kinds, p.Kind), p.Name
+		if !p.List || p.URL == "" {
+			continue
+		}
+		if p.ContextSecret == "" {
+			reply(w, fail(503, "%s tenant verification unavailable", p.Kind))
+			return
+		}
+		target, err := url.JoinPath(p.URL, p.Path)
+		if err != nil {
+			reply(w, fail(503, "provider URL invalid"))
+			return
+		}
+		req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
+		p.sign(req, ctx.ActiveTenantRef, false)
+		resp, err := s.client.Do(req)
+		if err != nil {
+			reply(w, fail(502, "%s unavailable", p.Kind))
+			return
+		}
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			relay(w, resp.StatusCode, data, false)
+			return
+		}
+		var page []map[string]any
+		if json.Unmarshal(data, &page) != nil {
+			reply(w, fail(502, "invalid %s response", p.Kind))
+			return
+		}
+		items = append(items, page...)
 	}
-	if s.cfg.BifurcateTenantContextSecret == "" {
-		reply(w, fail(503, "Bifurcate tenant verification unavailable"))
-		return
-	}
-	target, err := url.JoinPath(s.cfg.BifurcateURL, "api/v1/resources")
-	if err != nil {
-		reply(w, fail(503, "provider URL invalid"))
-		return
-	}
-	req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
-	s.signBifurcate(req, ctx.ActiveTenantRef, false)
-	resp, err := s.client.Do(req)
-	if err != nil {
-		reply(w, fail(502, "Bifurcate unavailable"))
-		return
-	}
-	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if resp.StatusCode != http.StatusOK {
-		relay(w, resp.StatusCode, data, false)
-		return
-	}
-	var items []map[string]any
-	if json.Unmarshal(data, &items) != nil {
-		reply(w, fail(502, "invalid Bifurcate response"))
-		return
-	}
-	if items == nil {
-		items = []map[string]any{}
-	}
-	write(w, 200, map[string]any{"tenantRef": ctx.ActiveTenantRef, "providers": providerKinds, "items": items})
+	write(w, 200, map[string]any{"tenantRef": ctx.ActiveTenantRef, "providers": kinds, "providerNames": names, "items": items})
 }
 
 func (s *Server) createResource(w http.ResponseWriter, r *http.Request) {
@@ -542,7 +542,11 @@ func (s *Server) createResource(w http.ResponseWriter, r *http.Request) {
 		reply(w, e)
 		return
 	}
-	kind, _, e1 := o.str("providerKind", true, false, oneOf(providerKinds...))
+	providers, kinds := s.cfg.providers(), []string{}
+	for _, p := range providers {
+		kinds = append(kinds, p.Kind)
+	}
+	kind, _, e1 := o.str("providerKind", true, false, oneOf(kinds...))
 	spec, e2 := o.raw("spec", true)
 	if e := first(e1, e2, o.done()); e != nil {
 		reply(w, e)
@@ -553,12 +557,16 @@ func (s *Server) createResource(w http.ResponseWriter, r *http.Request) {
 		reply(w, invalid("spec must be an object"))
 		return
 	}
-	base := map[string]string{"bifurcate": s.cfg.BifurcateURL, "connectool": s.cfg.ConnecToolURL, "among_clusters": s.cfg.AmongClustersURL}[kind]
-	if base == "" {
+	p := providers[slices.Index(kinds, kind)]
+	if p.URL == "" {
 		reply(w, fail(503, "%s is not connected", kind))
 		return
 	}
-	target, err := url.JoinPath(base, map[string]string{"bifurcate": "api/v1/resources", "connectool": "api/v1/external-tools", "among_clusters": "api/v1/external-assets"}[kind])
+	if !p.unsigned && (p.ContextSecret == "" || p.WriteToken == "") {
+		reply(w, fail(503, "%s tenant write authorization unavailable", kind))
+		return
+	}
+	target, err := url.JoinPath(p.URL, p.Path)
 	if err != nil {
 		reply(w, fail(503, "provider URL invalid"))
 		return
@@ -566,15 +574,7 @@ func (s *Server) createResource(w http.ResponseWriter, r *http.Request) {
 	body, _ := json.Marshal(specObject)
 	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, target, bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	if kind == "bifurcate" {
-		if s.cfg.BifurcateTenantContextSecret == "" || s.cfg.BifurcateWriteToken == "" {
-			reply(w, fail(503, "Bifurcate tenant write authorization unavailable"))
-			return
-		}
-		s.signBifurcate(req, ctx.ActiveTenantRef, true)
-	} else {
-		req.Header.Set("X-RE8CH-Tenant", ctx.ActiveTenantRef)
-	}
+	p.sign(req, ctx.ActiveTenantRef, true)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		reply(w, fail(502, "provider unavailable"))

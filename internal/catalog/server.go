@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -22,8 +21,10 @@ type Config struct {
 	BillingJWTSecret                                  string
 	BifurcateURL, ConnecToolURL, AmongClustersURL     string
 	BifurcateTenantContextSecret, BifurcateWriteToken string
-	QuoteFinishToken                                  string
-	AllowedOrigins                                    []string
+	// Providers replaces the three default providers when it is set.
+	Providers        []Provider
+	QuoteFinishToken string
+	AllowedOrigins   []string
 }
 
 type Server struct {
@@ -48,8 +49,10 @@ func New(cfg Config, static http.Handler) *Server {
 	return &Server{cfg: cfg, client: &http.Client{Timeout: 10 * time.Second}, static: static}
 }
 
-func ConfigFromEnv() Config {
+func ConfigFromEnv() (Config, error) {
+	providers, err := parseProviders(os.Getenv("CATALOG_PROVIDERS"), os.Getenv)
 	return Config{
+		Providers:       providers,
 		IdentityUserURL: env("IDENTITY_USER_URL", "http://supabase-identity-auth.supabase-identity.svc:9999/user"),
 		IdentityRestURL: env("IDENTITY_REST_URL", "http://supabase-identity-rest-ro.supabase-identity.svc:3000"),
 		BillingROURL:    os.Getenv("BILLING_RO_URL"), BillingRWURL: os.Getenv("BILLING_RW_URL"),
@@ -60,7 +63,7 @@ func ConfigFromEnv() Config {
 		CodexOwnerSubjectDigest: reviewedOwnerDigest, CodexOwnerImage: reviewedOwnerImage,
 		QuoteFinishToken: os.Getenv("BILLING_USAGE_TOKEN"),
 		AllowedOrigins:   splitOrigins(env("CATALOG_ORIGINS", "https://catalog.re8ch.com,https://auth.re8ch.com")),
-	}
+	}, err
 }
 
 // Handler serves the BFF routes in routes() and, for every other path, the static site.
@@ -274,14 +277,4 @@ func billingToken(secret, role string, now time.Time) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(unsigned))
 	return unsigned + "." + encode(mac.Sum(nil))
-}
-
-func (s *Server) signBifurcate(req *http.Request, tenantRef string, mutation bool) {
-	mac := hmac.New(sha256.New, []byte(s.cfg.BifurcateTenantContextSecret))
-	mac.Write([]byte(tenantRef))
-	req.Header.Set("X-RE8CH-Tenant", tenantRef)
-	req.Header.Set("X-RE8CH-Tenant-Signature", fmt.Sprintf("sha256=%x", mac.Sum(nil)))
-	if mutation && s.cfg.BifurcateWriteToken != "" {
-		req.Header.Set("Authorization", "Bearer "+s.cfg.BifurcateWriteToken)
-	}
 }

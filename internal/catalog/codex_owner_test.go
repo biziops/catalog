@@ -141,7 +141,7 @@ func TestOwnerNativeRequests(t *testing.T) {
 func TestOwnerReleaseBindingCannotBeOverridden(t *testing.T) {
 	t.Setenv("CATALOG_CODEX_OWNER_SUBJECT", ownerID)
 	t.Setenv("CATALOG_CODEX_OWNER_IMAGE", pinnedOwnerImage)
-	cfg := ConfigFromEnv()
+	cfg, _ := ConfigFromEnv()
 	if len(cfg.CodexOwnerSubjectDigest) != 64 || cfg.CodexOwnerSubjectDigest != reviewedOwnerDigest || cfg.CodexOwnerImage != reviewedOwnerImage || !ownerImage.MatchString(cfg.CodexOwnerImage) {
 		t.Fatal("release binding drift")
 	}
