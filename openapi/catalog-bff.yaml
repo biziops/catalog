@@ -1139,8 +1139,8 @@ components:
     PricingMode: {type: string, enum: [fixed, metered, fixed_and_metered]}
     ProviderKind:
       type: string
-      pattern: '^[a-z][a-z0-9_]{0,39}$'
-      description: One of `providers` from listResources. The default ones are bifurcate, connectool and among_clusters.
+      enum: [bifurcate, connectool, among_clusters]
+      description: The default providers. A deployment that sets CATALOG_PROVIDERS has its own values here; listResources returns them in `providers`.
     Empty: {type: object, additionalProperties: false, maxProperties: 0}
     Context:
       type: object
