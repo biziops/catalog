@@ -1,7 +1,7 @@
 (() => {
   if (!document.body.classList.contains('books')) return;
   const screen = $('#screen'), session = $('#session');
-  let user, data, org, wallet, currency, query = '', section = 'available', page = 0, busy = false, generation = 0;
+  let user, data, org, currency, query = '', busy = false, generation = 0;
   const modelRoute = () => /^#bifurcate(?:\/([a-f0-9-]{36}))?$/i.exec(location.hash);
   const money = (v, scale) => {
     const n = BigInt(v), digits = (n < 0n ? -n : n).toString().padStart(scale + 1, '0');
@@ -86,7 +86,7 @@
     panel.querySelectorAll('.cost-filters button').forEach(b=>b.onclick=()=>{resource=b.dataset.cost;workspace(panel,mode);});
   }
   window.catalogLegacy={statements,workspace,get org(){return org;}};
-  let period, view=0, cursors=['start'];
+  let period, view=0;
   function visibleOrgs() {
     return new Set(user.memberships.filter(m=>m.status==='active' && (org==='admin'||m.tenantRef===org)).map(m=>m.tenantRef));
   }
@@ -447,7 +447,7 @@
     $('#search').value=query;$('#search').oninput=e=>{query=e.target.value;list();};list();
   }
   function clear(){
-    generation++;user=data=org=wallet=currency=null;page=0;cursors=['start'];query='';busy=false;
+    generation++;user=data=org=currency=null;query='';busy=false;
     window.catalogSession?.clear();session.textContent='登录';welcome();
   }
   async function sync(){
