@@ -9,9 +9,9 @@ import (
 func TestWorkloadLifecycle(t *testing.T) {
 	ref := "acme/search/api"
 	ns, name := "acme-default", "catalog-demo"
-	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0}
-	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, "", 0}
-	if !v1.valid(ref) || v2.valid("acme/other/api") || (workloadRevision{"registry.re8ch.com/acme/search/api:latest", 8080, "", 0}).valid(ref) {
+	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0, workloadResources{}}
+	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, "", 0, workloadResources{}}
+	if !v1.valid(ref) || v2.valid("acme/other/api") || (workloadRevision{"registry.re8ch.com/acme/search/api:latest", 8080, "", 0, workloadResources{}}).valid(ref) {
 		t.Fatal("digest binding")
 	}
 	svc := workloadManifest("Service", ns, ref, name, v1, nil, workloadRevision{})
@@ -66,8 +66,8 @@ func TestWorkloadReadFailsClosed(t *testing.T) {
 
 func TestManagedWorkloadRevision(t *testing.T) {
 	ref, name := "acme/search/api", "catalog-demo"
-	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0}
-	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, "", 0}
+	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0, workloadResources{}}
+	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, "", 0, workloadResources{}}
 	row := managedClaim("acme", ref, name, v2, v1, 600, true)
 	row["metadata"].(workloadObject)["namespace"] = "acme-default"
 	live, rev, e := decodeManaged(row, "acme", ref, name)
@@ -89,8 +89,8 @@ func TestManagedWorkloadRevision(t *testing.T) {
 
 func TestScalePreservesHistory(t *testing.T) {
 	ref := "acme/search/api"
-	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0}
-	prev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, "", 0}
+	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0, workloadResources{}}
+	prev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, "", 0, workloadResources{}}
 	obj := workloadManifest("Deployment", "acme-default", ref, "catalog-demo", rev, nil, prev)
 	for _, target := range []int{0, 1} {
 		raw, _ := json.Marshal(obj)
@@ -121,7 +121,7 @@ func TestScalePreservesHistory(t *testing.T) {
 func TestPublicationHealthRequiresCurrentReplicaAndService(t *testing.T) {
 	ref := "acme/search/api"
 	name := catalogWorkloadName(ref)
-	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0}
+	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0, workloadResources{}}
 	live := func(kind string) *workloadLive {
 		var item workloadLive
 		raw, _ := json.Marshal(workloadManifest(kind, "acme-default", ref, name, rev, nil, workloadRevision{}))
@@ -229,5 +229,60 @@ func TestMetricsPortRegistration(t *testing.T) {
 	rev.Metrics = 0
 	if plain, _ := live("Service"); serviceMetrics(plain) {
 		t.Fatal("unregistered service exposes metrics")
+	}
+}
+
+func TestWorkloadResources(t *testing.T) {
+	ref, ns, name := "acme/search/api", "acme-default", "catalog-demo"
+	// The stored form of a revision from before sizes existed.
+	var old workloadRevision
+	if json.Unmarshal([]byte(`{"image":"registry.re8ch.com/acme/search/api@sha256:`+strings.Repeat("a", 64)+`","port":8080}`), &old) != nil || !old.valid(ref) {
+		t.Fatal("old revision rejected")
+	}
+	sized := old
+	var e *apiError
+	if sized.Resources, e = readResources([]byte(`{"cpuMillis":3000,"memoryMiB":6144,"diskGiB":20}`)); e != nil || !sized.valid(ref) {
+		t.Fatal(e)
+	}
+	read := func(obj workloadObject) (*workloadLive, workloadRevision) {
+		raw, _ := json.Marshal(obj)
+		var live workloadLive
+		if err := json.Unmarshal(raw, &live); err != nil {
+			t.Fatal(err)
+		}
+		rev, e := workloadCurrent(&live, ref)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return &live, rev
+	}
+	limits := func(obj workloadObject) string {
+		raw, _ := json.Marshal(obj["spec"].(workloadObject)["template"].(workloadObject)["spec"].(workloadObject)["containers"].([]any)[0].(workloadObject)["resources"])
+		return string(raw)
+	}
+	obj := workloadManifest("Deployment", ns, ref, name, sized, nil, old)
+	if limits(obj) != `{"limits":{"cpu":"3000m","ephemeral-storage":"20Gi","memory":"6144Mi"},"requests":{"cpu":"750m","ephemeral-storage":"1Gi","memory":"1536Mi"}}` {
+		t.Fatal(limits(obj))
+	}
+	live, current := read(obj)
+	if current != sized {
+		t.Fatal("size lost in the live revision")
+	}
+	// Rolling back to the old revision restores the default size.
+	var previous workloadRevision
+	if json.Unmarshal([]byte(live.Metadata.Annotations[workloadPrevious]), &previous) != nil || previous != old {
+		t.Fatal("previous revision")
+	}
+	back := workloadManifest("Deployment", ns, ref, name, previous, live, current)
+	if _, rev := read(back); rev != old || limits(back) != `{"limits":{"cpu":"250m","memory":"256Mi"},"requests":{"cpu":"10m","memory":"32Mi"}}` {
+		t.Fatal("rollback kept the new size")
+	}
+	if v, e := readResources([]byte(`{"cpuMillis":250,"memoryMiB":256}`)); e != nil || v != (workloadResources{}) {
+		t.Fatal("default size is not the zero value")
+	}
+	for _, bad := range []string{`null`, `[]`, `{}`, `{"cpuMillis":1000}`, `{"cpuMillis":4001,"memoryMiB":256}`, `{"cpuMillis":1000,"memoryMiB":8193}`, `{"cpuMillis":1000,"memoryMiB":256,"diskGiB":21}`, `{"cpuMillis":1000,"memoryMiB":256,"gpu":1}`} {
+		if _, e := readResources([]byte(bad)); e == nil {
+			t.Fatal("accepted", bad)
+		}
 	}
 }
