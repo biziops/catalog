@@ -30,7 +30,7 @@ func TestInputLifecycle(t *testing.T) {
 	if gitPayload(p, source) != nil || p["target"] == old {
 		t.Fatal("version ignored")
 	}
-	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, raw}
+	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, raw, 0}
 	manifest := workloadManifest("Deployment", "acme", "acme/search/api", "app", rev, nil, workloadRevision{})
 	data, _ := json.Marshal(manifest)
 	var live workloadLive

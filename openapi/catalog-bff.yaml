@@ -235,7 +235,7 @@ paths:
                 - required: [runtime, ttlSeconds]
                   properties:
                     runtime: {enum: [managed]}
-                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}]}
+                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}, {required: [metricsPort]}]}
               dependentRequired: {previewInputs: [externalInputs]}
               properties:
                 runtime: {type: string, enum: [native, managed], default: native}
@@ -247,6 +247,7 @@ paths:
                 previewInputs: {type: boolean, description: Return only the executor template digest and scope without binding credentials or applying objects.}
                 externalInputs: {$ref: '#/components/schemas/WorkloadInputs'}
                 port: {type: integer, minimum: 1024, maximum: 65535}
+                metricsPort: {type: integer, minimum: 1024, maximum: 65535, description: Port that serves Prometheus metrics at /metrics. It must differ from port. Siren starts collecting it on deploy. Native runtime only. An update without it keeps the registered port.}
       responses:
         '200':
           description: Read-only input plan for the registered native service
@@ -281,7 +282,7 @@ paths:
                 - required: [runtime]
                   properties:
                     runtime: {enum: [managed]}
-                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}]}
+                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}, {required: [metricsPort]}]}
               dependentRequired: {previewInputs: [externalInputs]}
               properties:
                 runtime: {type: string, enum: [native, managed], default: native}
@@ -291,6 +292,7 @@ paths:
                 previewInputs: {type: boolean, description: Return only the executor template digest and scope without binding credentials or applying objects.}
                 externalInputs: {$ref: '#/components/schemas/WorkloadInputs'}
                 port: {type: integer, minimum: 1024, maximum: 65535}
+                metricsPort: {type: integer, minimum: 1024, maximum: 65535, description: Port that serves Prometheus metrics at /metrics. It must differ from port. Siren starts collecting it on deploy. Native runtime only. An update without it keeps the registered port.}
                 expectedImage: {type: string, minLength: 1, maxLength: 512}
       responses:
         '200':
