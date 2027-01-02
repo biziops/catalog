@@ -14,6 +14,7 @@ type workloadObject = map[string]any
 
 const workloadOwner = "catalog.re8ch.com/service"
 const workloadPrevious = "catalog.re8ch.com/previous"
+const resourcesAnnotation = "catalog.re8ch.com/workload-resources"
 const scrapeLabel = "observability.re8ch.com/scrape"
 const metricsServicePort = 9090
 
@@ -29,6 +30,59 @@ type workloadRevision struct {
 	// Metrics is the observability port registered with Siren. Zero means the
 	// service is only observed at the gateway.
 	Metrics int64 `json:"metricsPort,omitempty"`
+	// Resources is zero for the default size, so revisions stored before sizes existed stay valid.
+	Resources workloadResources `json:"resources,omitzero"`
+}
+
+// workloadResources holds the limits of one container. The caps fit the tenant LimitRange.
+type workloadResources struct {
+	CPU    int64 `json:"cpuMillis,omitempty"`
+	Memory int64 `json:"memoryMiB,omitempty"`
+	Disk   int64 `json:"diskGiB,omitempty"`
+}
+
+var defaultResources = workloadResources{CPU: 250, Memory: 256}
+
+func (v workloadResources) valid() bool {
+	return v == workloadResources{} || v.CPU >= 250 && v.CPU <= 4000 && v.Memory >= 256 && v.Memory <= 8192 && v.Disk >= 0 && v.Disk <= 20
+}
+
+func (v workloadResources) manifest() workloadObject {
+	if v == (workloadResources{}) {
+		return workloadObject{"requests": workloadObject{"cpu": "10m", "memory": "32Mi"}, "limits": workloadObject{"cpu": "250m", "memory": "256Mi"}}
+	}
+	// A quarter is reserved, so an idle service leaves the rest to others.
+	requests := workloadObject{"cpu": fmt.Sprintf("%dm", v.CPU/4), "memory": fmt.Sprintf("%dMi", v.Memory/4)}
+	limits := workloadObject{"cpu": fmt.Sprintf("%dm", v.CPU), "memory": fmt.Sprintf("%dMi", v.Memory)}
+	if v.Disk != 0 {
+		requests["ephemeral-storage"] = "1Gi"
+		limits["ephemeral-storage"] = fmt.Sprintf("%dGi", v.Disk)
+	}
+	return workloadObject{"requests": requests, "limits": limits}
+}
+
+func readResources(raw json.RawMessage) (workloadResources, *apiError) {
+	var o object
+	if json.Unmarshal(raw, &o) != nil || o == nil {
+		return workloadResources{}, invalid("resources must be an object")
+	}
+	cpu, a := o.integer("cpuMillis", false, 250, 4000)
+	memory, b := o.integer("memoryMiB", false, 256, 8192)
+	disk, c := o.integer("diskGiB", false, 1, 20)
+	if e := first(a, b, c, o.done()); e != nil {
+		return workloadResources{}, e
+	}
+	if cpu == nil || memory == nil {
+		return workloadResources{}, invalid("resources need cpuMillis and memoryMiB")
+	}
+	out := workloadResources{CPU: *cpu, Memory: *memory}
+	if disk != nil {
+		out.Disk = *disk
+	}
+	if out == defaultResources {
+		return workloadResources{}, nil
+	}
+	return out, nil
 }
 
 func (v workloadRevision) valid(ref string) bool {
@@ -36,6 +90,9 @@ func (v workloadRevision) valid(ref string) bool {
 		if _, err := externalInputs([]byte(v.Inputs), strings.Split(ref, "/")[0], false); err != nil {
 			return false
 		}
+	}
+	if !v.Resources.valid() {
+		return false
 	}
 	// A separate port keeps metrics off the public route, which serves every path of the http port.
 	if v.Metrics != 0 && (v.Metrics < 1024 || v.Metrics > 65535 || v.Metrics == v.Port) {
@@ -125,7 +182,8 @@ func workloadCurrent(live *workloadLive, ref string) (workloadRevision, *apiErro
 	cs := live.Spec.Template.Spec.Containers
 	if len(cs) == 1 && cs[0].Name == "http" {
 		rev := workloadRevision{Image: cs[0].Image, Inputs: live.Metadata.Annotations[inputAnnotation]}
-		known := true
+		raw, sized := live.Metadata.Annotations[resourcesAnnotation]
+		known := !sized || json.Unmarshal([]byte(raw), &rev.Resources) == nil
 		for _, port := range cs[0].Ports {
 			switch {
 			case port.Name == "metrics" && rev.Metrics == 0:
@@ -175,8 +233,12 @@ func workloadManifest(kind, ns, ref, name string, rev workloadRevision, live *wo
 		"ports":           ports,
 		"readinessProbe":  workloadObject{"tcpSocket": workloadObject{"port": "http"}},
 		"securityContext": workloadObject{"allowPrivilegeEscalation": false, "capabilities": workloadObject{"drop": []string{"ALL"}}},
-		"resources":       workloadObject{"requests": workloadObject{"cpu": "10m", "memory": "32Mi"}, "limits": workloadObject{"cpu": "250m", "memory": "256Mi"}}}
+		"resources":       rev.Resources.manifest()}
 	pod := workloadObject{"imagePullSecrets": []any{workloadObject{"name": providerPullSecret}}, "automountServiceAccountToken": false, "securityContext": workloadObject{"runAsNonRoot": true, "seccompProfile": workloadObject{"type": "RuntimeDefault"}}, "containers": []any{container}}
+	if rev.Resources != (workloadResources{}) {
+		raw, _ := json.Marshal(rev.Resources)
+		annotations[resourcesAnnotation] = string(raw)
+	}
 	if rev.Inputs != "" {
 		annotations[inputAnnotation] = rev.Inputs
 		pod["securityContext"].(workloadObject)["fsGroup"] = 65532
@@ -249,7 +311,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 			return
 		}
 		var revision workloadRevision
-		var previewInputs bool
+		var previewInputs, sized bool
 		if action == "deploy" || action == "update" {
 			image, _, c := obj.str("image", true, false, length(1, 512))
 			port, d := obj.integer("port", false, 1024, 65535)
@@ -273,6 +335,18 @@ func (s *Server) workload(action string) http.HandlerFunc {
 					return
 				}
 				revision.Metrics = *metrics
+			}
+			if raw, ok := obj.take("resources"); ok {
+				if runtime == "managed" {
+					reply(w, invalid("native namespace required for resources"))
+					return
+				}
+				var re *apiError
+				if revision.Resources, re = readResources(raw); re != nil {
+					reply(w, re)
+					return
+				}
+				sized = true
 			}
 			if raw, ok := obj.take("externalInputs"); ok {
 				items, ie := externalInputs(raw, ctx.ActiveTenantRef, false)
@@ -365,6 +439,9 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		}
 		if action == "update" && current.Inputs != "" && revision.Inputs == "" {
 			revision.Inputs = current.Inputs
+		}
+		if action == "update" && !sized {
+			revision.Resources = current.Resources
 		}
 		if action == "update" && revision.Metrics == 0 && current.Metrics != revision.Port {
 			revision.Metrics = current.Metrics
