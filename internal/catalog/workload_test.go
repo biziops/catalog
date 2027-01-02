@@ -9,9 +9,9 @@ import (
 func TestWorkloadLifecycle(t *testing.T) {
 	ref := "acme/search/api"
 	ns, name := "acme-default", "catalog-demo"
-	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, ""}
-	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, ""}
-	if !v1.valid(ref) || v2.valid("acme/other/api") || (workloadRevision{"registry.re8ch.com/acme/search/api:latest", 8080, ""}).valid(ref) {
+	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0}
+	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, "", 0}
+	if !v1.valid(ref) || v2.valid("acme/other/api") || (workloadRevision{"registry.re8ch.com/acme/search/api:latest", 8080, "", 0}).valid(ref) {
 		t.Fatal("digest binding")
 	}
 	svc := workloadManifest("Service", ns, ref, name, v1, nil, workloadRevision{})
@@ -66,8 +66,8 @@ func TestWorkloadReadFailsClosed(t *testing.T) {
 
 func TestManagedWorkloadRevision(t *testing.T) {
 	ref, name := "acme/search/api", "catalog-demo"
-	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, ""}
-	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, ""}
+	v1 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0}
+	v2 := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, "", 0}
 	row := managedClaim("acme", ref, name, v2, v1, 600, true)
 	row["metadata"].(workloadObject)["namespace"] = "acme-default"
 	live, rev, e := decodeManaged(row, "acme", ref, name)
@@ -89,8 +89,8 @@ func TestManagedWorkloadRevision(t *testing.T) {
 
 func TestScalePreservesHistory(t *testing.T) {
 	ref := "acme/search/api"
-	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, ""}
-	prev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, ""}
+	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0}
+	prev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("b", 64), 8081, "", 0}
 	obj := workloadManifest("Deployment", "acme-default", ref, "catalog-demo", rev, nil, prev)
 	for _, target := range []int{0, 1} {
 		raw, _ := json.Marshal(obj)
@@ -121,7 +121,7 @@ func TestScalePreservesHistory(t *testing.T) {
 func TestPublicationHealthRequiresCurrentReplicaAndService(t *testing.T) {
 	ref := "acme/search/api"
 	name := catalogWorkloadName(ref)
-	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, ""}
+	rev := workloadRevision{"registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), 8080, "", 0}
 	live := func(kind string) *workloadLive {
 		var item workloadLive
 		raw, _ := json.Marshal(workloadManifest(kind, "acme-default", ref, name, rev, nil, workloadRevision{}))
@@ -187,5 +187,47 @@ func TestScopedInputPreview(t *testing.T) {
 			}
 			v[k] = old
 		}
+	}
+}
+
+func TestMetricsPortRegistration(t *testing.T) {
+	ref := "acme/search/api"
+	name := catalogWorkloadName(ref)
+	rev := workloadRevision{Image: "registry.re8ch.com/acme/search/api@sha256:" + strings.Repeat("a", 64), Port: 8080, Metrics: 9100}
+	same := rev
+	same.Metrics = same.Port
+	if !rev.valid(ref) || same.valid(ref) {
+		t.Fatal("metrics port validation")
+	}
+	live := func(kind string) (*workloadLive, map[string]any) {
+		raw, _ := json.Marshal(workloadManifest(kind, "acme-default", ref, name, rev, nil, workloadRevision{}))
+		var item workloadLive
+		var obj map[string]any
+		if json.Unmarshal(raw, &item) != nil || json.Unmarshal(raw, &obj) != nil {
+			t.Fatal(kind)
+		}
+		return &item, obj
+	}
+	dep, depObj := live("Deployment")
+	if got, e := workloadCurrent(dep, ref); e != nil || got != rev {
+		t.Fatal(got, e)
+	}
+	spec := depObj["spec"].(map[string]any)
+	pod := spec["template"].(map[string]any)["metadata"].(map[string]any)["labels"].(map[string]any)
+	selector := spec["selector"].(map[string]any)["matchLabels"].(map[string]any)
+	if pod[scrapeLabel] != "true" || len(selector) != 1 {
+		t.Fatal("the scrape label belongs on the pod, not in the immutable selector")
+	}
+	svc, svcObj := live("Service")
+	if !serviceMetrics(svc) || !exposableService(svc, name) {
+		t.Fatal("a metrics port must not block exposure")
+	}
+	labels := svcObj["metadata"].(map[string]any)["labels"].(map[string]any)
+	if labels[scrapeLabel] != "true" || labels["observability.re8ch.com/tier"] != "standard" || len(svcObj["spec"].(map[string]any)["selector"].(map[string]any)) != 1 {
+		t.Fatal("service is not discoverable", svcObj)
+	}
+	rev.Metrics = 0
+	if plain, _ := live("Service"); serviceMetrics(plain) {
+		t.Fatal("unregistered service exposes metrics")
 	}
 }

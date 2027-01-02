@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
 	"strings"
@@ -13,6 +14,8 @@ type workloadObject = map[string]any
 
 const workloadOwner = "catalog.re8ch.com/service"
 const workloadPrevious = "catalog.re8ch.com/previous"
+const scrapeLabel = "observability.re8ch.com/scrape"
+const metricsServicePort = 9090
 
 var workloadNS = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 var workloadImage = regexp.MustCompile(`^registry\.re8ch\.com/[a-z0-9][a-z0-9._-]*/([a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*)@sha256:[a-f0-9]{64}$`)
@@ -23,6 +26,9 @@ type workloadRevision struct {
 	Image  string `json:"image"`
 	Port   int64  `json:"port"`
 	Inputs string `json:"inputRevision,omitempty"`
+	// Metrics is the observability port registered with Siren. Zero means the
+	// service is only observed at the gateway.
+	Metrics int64 `json:"metricsPort,omitempty"`
 }
 
 func (v workloadRevision) valid(ref string) bool {
@@ -30,6 +36,10 @@ func (v workloadRevision) valid(ref string) bool {
 		if _, err := externalInputs([]byte(v.Inputs), strings.Split(ref, "/")[0], false); err != nil {
 			return false
 		}
+	}
+	// A separate port keeps metrics off the public route, which serves every path of the http port.
+	if v.Metrics != 0 && (v.Metrics < 1024 || v.Metrics > 65535 || v.Metrics == v.Port) {
+		return false
 	}
 	if m := sharedImage.FindStringSubmatch(v.Image); len(m) == 2 {
 		return m[1] == ref && v.Port >= 1024 && v.Port <= 65535
@@ -59,7 +69,10 @@ type workloadLive struct {
 			Spec struct {
 				Containers []struct {
 					Name, Image string
-					Ports       []struct{ ContainerPort int64 }
+					Ports       []struct {
+						Name          string
+						ContainerPort int64
+					}
 				}
 			}
 		}
@@ -110,9 +123,20 @@ func decodeWorkload(result workloadObject, owner, ns, ref, name string) (*worklo
 
 func workloadCurrent(live *workloadLive, ref string) (workloadRevision, *apiError) {
 	cs := live.Spec.Template.Spec.Containers
-	if len(cs) == 1 && cs[0].Name == "http" && len(cs[0].Ports) == 1 {
-		rev := workloadRevision{cs[0].Image, cs[0].Ports[0].ContainerPort, live.Metadata.Annotations[inputAnnotation]}
-		if rev.valid(ref) {
+	if len(cs) == 1 && cs[0].Name == "http" {
+		rev := workloadRevision{Image: cs[0].Image, Inputs: live.Metadata.Annotations[inputAnnotation]}
+		known := true
+		for _, port := range cs[0].Ports {
+			switch {
+			case port.Name == "metrics" && rev.Metrics == 0:
+				rev.Metrics = port.ContainerPort
+			case port.Name != "metrics" && rev.Port == 0:
+				rev.Port = port.ContainerPort
+			default:
+				known = false
+			}
+		}
+		if known && rev.valid(ref) {
 			return rev, nil
 		}
 	}
@@ -127,14 +151,28 @@ func workloadManifest(kind, ns, ref, name string, rev workloadRevision, live *wo
 		meta["resourceVersion"] = live.Metadata.ResourceVersion
 	}
 	if kind == "Service" {
-		return workloadObject{"apiVersion": "v1", "kind": kind, "metadata": meta, "spec": workloadObject{"type": "ClusterIP", "selector": labels, "ports": []any{workloadObject{"name": "http", "port": 80, "targetPort": "http"}}}}
+		ports := []any{workloadObject{"name": "http", "port": 80, "targetPort": "http"}}
+		if rev.Metrics != 0 {
+			// Siren discovers any Service with these labels and a port named metrics.
+			ports = append(ports, workloadObject{"name": "metrics", "port": metricsServicePort, "targetPort": "metrics"})
+			meta["labels"] = merge(maps.Clone(labels), workloadObject{scrapeLabel: "true", "observability.re8ch.com/tier": "standard"})
+			annotations["observability.re8ch.com/owner"] = ref
+			annotations["observability.re8ch.com/metrics-doc"] = "https://catalog.re8ch.com/openapi.json"
+		}
+		return workloadObject{"apiVersion": "v1", "kind": kind, "metadata": meta, "spec": workloadObject{"type": "ClusterIP", "selector": labels, "ports": ports}}
 	}
 	if previous.Image != "" {
 		raw, _ := json.Marshal(previous)
 		annotations[workloadPrevious] = string(raw)
 	}
+	podLabels, ports := labels, []any{workloadObject{"name": "http", "containerPort": rev.Port}}
+	if rev.Metrics != 0 {
+		// The tenant network policy admits Siren only to pods with this label, on this named port.
+		podLabels = merge(maps.Clone(labels), workloadObject{scrapeLabel: "true"})
+		ports = append(ports, workloadObject{"name": "metrics", "containerPort": rev.Metrics})
+	}
 	container := workloadObject{"name": "http", "image": rev.Image,
-		"ports":           []any{workloadObject{"name": "http", "containerPort": rev.Port}},
+		"ports":           ports,
 		"readinessProbe":  workloadObject{"tcpSocket": workloadObject{"port": "http"}},
 		"securityContext": workloadObject{"allowPrivilegeEscalation": false, "capabilities": workloadObject{"drop": []string{"ALL"}}},
 		"resources":       workloadObject{"requests": workloadObject{"cpu": "10m", "memory": "32Mi"}, "limits": workloadObject{"cpu": "250m", "memory": "256Mi"}}}
@@ -143,7 +181,7 @@ func workloadManifest(kind, ns, ref, name string, rev workloadRevision, live *wo
 		annotations[inputAnnotation] = rev.Inputs
 		pod["securityContext"].(workloadObject)["fsGroup"] = 65532
 	}
-	return workloadObject{"apiVersion": "apps/v1", "kind": kind, "metadata": meta, "spec": workloadObject{"replicas": 1, "selector": workloadObject{"matchLabels": labels}, "template": workloadObject{"metadata": workloadObject{"labels": labels}, "spec": pod}}}
+	return workloadObject{"apiVersion": "apps/v1", "kind": kind, "metadata": meta, "spec": workloadObject{"replicas": 1, "selector": workloadObject{"matchLabels": labels}, "template": workloadObject{"metadata": workloadObject{"labels": podLabels}, "spec": pod}}}
 }
 
 func (s *Server) workload(action string) http.HandlerFunc {
@@ -219,7 +257,23 @@ func (s *Server) workload(action string) http.HandlerFunc {
 				reply(w, invalid("immutable image and port required"))
 				return
 			}
-			revision = workloadRevision{image, *port, ""}
+			revision = workloadRevision{Image: image, Port: *port}
+			metrics, me := obj.integer("metricsPort", false, 1024, 65535)
+			if me != nil {
+				reply(w, me)
+				return
+			}
+			if metrics != nil {
+				if runtime == "managed" {
+					reply(w, invalid("native namespace required for metricsPort"))
+					return
+				}
+				if *metrics == *port {
+					reply(w, invalid("metricsPort must differ from port"))
+					return
+				}
+				revision.Metrics = *metrics
+			}
 			if raw, ok := obj.take("externalInputs"); ok {
 				items, ie := externalInputs(raw, ctx.ActiveTenantRef, false)
 				if ie != nil {
@@ -312,6 +366,9 @@ func (s *Server) workload(action string) http.HandlerFunc {
 		if action == "update" && current.Inputs != "" && revision.Inputs == "" {
 			revision.Inputs = current.Inputs
 		}
+		if action == "update" && revision.Metrics == 0 && current.Metrics != revision.Port {
+			revision.Metrics = current.Metrics
+		}
 		if expected != "" && expected != current.Image {
 			reply(w, fail(409, "current image has changed"))
 			return
@@ -403,8 +460,8 @@ func (s *Server) workload(action string) http.HandlerFunc {
 				objects = append(objects, manifest)
 			}
 		}
-		if svc == nil {
-			objects = append(objects, workloadManifest("Service", ns, ref, name, revision, nil, workloadRevision{}))
+		if svc == nil || serviceMetrics(svc) != (revision.Metrics != 0) {
+			objects = append(objects, workloadManifest("Service", ns, ref, name, revision, svc, workloadRevision{}))
 		}
 		if revision != current || previewInputs {
 			objects = append(objects, workloadManifest("Deployment", ns, ref, name, revision, dep, current))
@@ -625,8 +682,12 @@ func (s *Server) registeredOwner(r *http.Request, ctx identityContext, owner, re
 	return nil
 }
 
+func serviceMetrics(svc *workloadLive) bool {
+	return len(svc.Spec.Ports) == 2 && svc.Spec.Ports[1].Name == "metrics"
+}
+
 func exposableService(svc *workloadLive, name string) bool {
-	if svc == nil || svc.Spec.Type != "ClusterIP" || len(svc.Spec.Ports) != 1 {
+	if svc == nil || svc.Spec.Type != "ClusterIP" || len(svc.Spec.Ports) != 1 && !serviceMetrics(svc) {
 		return false
 	}
 	var selector map[string]string
