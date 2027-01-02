@@ -460,7 +460,7 @@ func TestReservedBuildMethodAndWorkloadBinding(t *testing.T) {
 		{"HEAD", "builds/authorize", "", 405},
 		{"GET", "builds/invalid", "", 400},
 		{"POST", "workloads/deploy", `{"serviceRef":"current/tools/demo","namespace":"current","image":"broken","port":8080}`, 400},
-		{"POST", "workloads/deploy", `{"serviceRef":"current/tools/demo","namespace":"current","image":"registry.re8ch.com/current/tools/demo@sha256:` + strings.Repeat("a", 64) + `","port":8080,"metricsPort":8080}`, 400},
+		{"POST", "workloads/deploy", `{"serviceRef":"current/tools/demo","namespace":"current","image":"registry.re8ch.com/current/tools/demo@sha256:` + strings.Repeat("a", 64) + `","port":8080,"metricsPort":8080}`, 409},
 		{"POST", "workloads/deploy", `{"serviceRef":"current/tools/demo","namespace":"current","image":"registry.re8ch.com/current/tools/other@sha256:` + strings.Repeat("a", 64) + `","port":8080}`, 409},
 	} {
 		req := httptest.NewRequest(tc.method, "/catalog/v1/"+tc.path, strings.NewReader(tc.body))

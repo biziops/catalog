@@ -269,7 +269,7 @@ func (s *Server) workload(action string) http.HandlerFunc {
 					return
 				}
 				if *metrics == *port {
-					reply(w, invalid("metricsPort must differ from port"))
+					reply(w, fail(http.StatusConflict, "metricsPort must differ from port"))
 					return
 				}
 				revision.Metrics = *metrics

@@ -235,7 +235,7 @@ paths:
                 - required: [runtime, ttlSeconds]
                   properties:
                     runtime: {enum: [managed]}
-                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}]}
+                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}, {required: [metricsPort]}]}
               dependentRequired: {previewInputs: [externalInputs]}
               properties:
                 runtime: {type: string, enum: [native, managed], default: native}
@@ -282,7 +282,7 @@ paths:
                 - required: [runtime]
                   properties:
                     runtime: {enum: [managed]}
-                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}]}
+                  not: {anyOf: [{required: [namespace]}, {required: [externalInputs]}, {required: [metricsPort]}]}
               dependentRequired: {previewInputs: [externalInputs]}
               properties:
                 runtime: {type: string, enum: [native, managed], default: native}
