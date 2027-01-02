@@ -94,9 +94,15 @@ async function finishLogin() {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: OAUTH_CLIENT_ID, redirect_uri: location.origin + '/', code_verifier: pending.verifier }),
   });
-  // A request that never got an answer is safe to send once more: the code works only once.
-  const response = await exchange().catch(() => new Promise(done => setTimeout(done, 800)).then(exchange))
-    .catch(() => { throw Error('认证服务没有正常响应，登录没有完成。请稍后重试。'); });
+  // From abroad the edge can spend its first seconds on an origin that does not answer. It retries
+  // GET itself but fails POST, so a request without an answer is sent again: the code works only once.
+  let response;
+  for (const pause of [800, 1500, 3000, 0]) {
+    response = await exchange().catch(() => null);
+    if (response || !pause) break;
+    await new Promise(done => setTimeout(done, pause));
+  }
+  if (!response) throw Error('认证服务没有正常响应，登录没有完成。请稍后重试。');
   const session = await response.json().catch(() => ({}));
   if (!response.ok || !session.access_token) throw Error(session.error_description || 'User Hub 登录失败');
   if (!session.access_token) throw Error('没有取得有效登录会话');
